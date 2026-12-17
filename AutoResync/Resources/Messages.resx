@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Error_ServerUnreachable" xml:space="preserve">
+    <value>We couldn't reach the AutoResync server. Check your connection and make sure the server is running, then try again.</value>
+  </data>
+  <data name="Error_RequestTimeout" xml:space="preserve">
+    <value>The request took too long to complete. Check your connection and try again.</value>
+  </data>
+  <data name="Error_SessionExpired" xml:space="preserve">
+    <value>Your session has expired. Sign in again to continue.</value>
+  </data>
+  <data name="Error_InvalidCredentials" xml:space="preserve">
+    <value>We couldn't sign you in with those credentials. Check your email and password and try again.</value>
+  </data>
+  <data name="Error_AccessDenied" xml:space="preserve">
+    <value>You don't have permission to perform this action. Contact your administrator if you need access.</value>
+  </data>
+  <data name="Error_NotFound" xml:space="preserve">
+    <value>The requested record could not be found. It may have been archived or removed.</value>
+  </data>
+  <data name="Error_Conflict" xml:space="preserve">
+    <value>This change conflicts with an existing record. Refresh the page and try again.</value>
+  </data>
+  <data name="Error_Validation" xml:space="preserve">
+    <value>Please review the highlighted fields and try again.</value>
+  </data>
+  <data name="Error_ServerError" xml:space="preserve">
+    <value>We couldn't complete your request right now. Please try again in a moment.</value>
+  </data>
+  <data name="Error_Unexpected" xml:space="preserve">
+    <value>Something unexpected happened. Please try again or restart the application if the issue continues.</value>
+  </data>
+  <data name="Error_ReferenceFormat" xml:space="preserve">
+    <value>{0}
+Reference: {1}</value>
+  </data>
+  <data name="Login_ForgotPasswordTitle" xml:space="preserve">
+    <value>Password Recovery</value>
+  </data>
+  <data name="Login_ForgotPasswordBody" xml:space="preserve">
+    <value>Ask your Company Owner or Platform Administrator to reset your password or update your sign-in email.</value>
+  </data>
+  <data name="Login_CapsLockWarning" xml:space="preserve">
+    <value>Caps Lock is on. Passwords are case-sensitive.</value>
+  </data>
+  <data name="UnsavedChanges_Title" xml:space="preserve">
+    <value>Unsaved Changes</value>
+  </data>
+  <data name="UnsavedChanges_Body" xml:space="preserve">
+    <value>You have unsaved changes. If you leave now, your edits will be lost.</value>
+  </data>
+  <data name="Button_KeepEditing" xml:space="preserve">
+    <value>Keep editing</value>
+  </data>
+  <data name="Button_DiscardChanges" xml:space="preserve">
+    <value>Discard changes</value>
+  </data>
+  <data name="Button_Understood" xml:space="preserve">
+    <value>Got it</value>
+  </data>
+  <data name="Button_CloseApp" xml:space="preserve">
+    <value>Close app</value>
+  </data>
+  <data name="Button_Continue" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+</root>

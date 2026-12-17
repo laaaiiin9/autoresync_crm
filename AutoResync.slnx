@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="AutoResync.api/AutoResync.api.csproj" />
+  <Project Path="AutoResync.domain/AutoResync.domain.csproj" />
+  <Project Path="AutoResync.infrastructure/AutoResync.infrastructure.csproj" />
+  <Project Path="AutoResync/AutoResync.csproj" Id="4f79b32f-2858-41bb-b28e-2f6897ddc28e" />
+</Solution>

@@ -1,0 +1,164 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworks>net10.0-windows;net48</TargetFrameworks>
+    <LangVersion>12.0</LangVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ApplicationManifest Condition="'$(TargetFramework)' == 'net48'">app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode Condition="'$(TargetFramework)' == 'net10.0-windows'">PerMonitorV2</ApplicationHighDpiMode>
+    <NoWarn>$(NoWarn);CA1416;WFO1000</NoWarn>
+    <RootNamespace>AutoResync</RootNamespace>
+    <AssemblyName>AutoResync</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <PackageReference Include="WinForms.DataVisualization" Version="1.10.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="System.Text.Json" Version="9.0.0" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Windows.Forms.DataVisualization" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Form1.cs" />
+    <Compile Remove="Form1.Designer.cs" />
+    <EmbeddedResource Remove="Form1.resx" />
+    <Compile Remove="Properties\Resources.Designer.cs" />
+    <Compile Remove="Properties\Settings.Designer.cs" />
+    <EmbeddedResource Remove="Properties\Resources.resx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared Designer Controls -->
+    <Compile Update="Controls\Shared\AddressInputControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\Shared\CrudGridShellControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\Shared\PhoneInputControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\Shared\SidebarControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\Shared\ToastBannerControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Controls\Shared\TopHeaderControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+
+    <!-- Auth Views -->
+    <Compile Update="Views\Auth\LoginForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Auth\MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Auth\TermsAcceptanceForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+
+    <!-- Platform Views -->
+    <Compile Update="Views\Platform\AuditLogs\AuditLogsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\AuditLogs\PlatformSettingsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Dashboard\PlatformDashboardPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\PlatformUsers\PlatformUserEditForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\PlatformUsers\PlatformUserListView.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Subscriptions\SubscriptionPlansPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Subscriptions\SubscriptionsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Tenants\EditTenantForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Tenants\RecoverOwnerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Tenants\RegisterTenantForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Tenants\TenantListView.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Platform\Terms\TermsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+
+    <!-- Tenant Views -->
+    <Compile Update="Views\Tenant\Branches\BranchesPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Customers\CustomersPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Dashboard\TenantDashboardPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Employees\EmployeesPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Equipment\EquipmentPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Feedback\FeedbackPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Inquiries\InquiriesPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Loyalty\LoyaltyPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Loyalty\RetentionPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Payments\PaymentsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\RepairJobs\AssignMechanicModal.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\RepairJobs\RepairJobsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Reports\ReportsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\Vehicles\VehiclesPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+  </ItemGroup>
+
+</Project>
