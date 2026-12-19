@@ -30,30 +30,69 @@ public sealed class PlatformAdminService : IPlatformAdminService
         _passwordHasher = passwordHasher;
     }
 
-    public async Task<PlatformOverviewDto> GetOverviewAsync(CancellationToken ct = default)
+    public async Task<PlatformOverviewDto> GetOverviewAsync(
+        DateTime? startDate = null,
+        DateTime? endDate = null,
+        string? period = null,
+        CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
         var soon = now.AddDays(14);
+        var normalizedPeriod = (period ?? "monthly").Trim().ToLowerInvariant();
+        var fromDate = startDate?.Date;
+        var toDateExclusive = endDate?.Date.AddDays(1);
 
-        var tenants = await _db.Tenants.AsNoTracking().ToListAsync(ct);
-        var subs = await _db.Subscriptions
+        var tenantsQuery = _db.Tenants.AsNoTracking().AsQueryable();
+        var subsQuery = _db.Subscriptions
             .Include(s => s.Tenant)
             .Include(s => s.SubscriptionPlan)
             .AsNoTracking()
-            .ToListAsync(ct);
-        var payments = await _db.SubscriptionPayments
+            .AsQueryable();
+        var paymentsQuery = _db.SubscriptionPayments
             .Include(p => p.Subscription)
                 .ThenInclude(s => s.Tenant)
             .AsNoTracking()
-            .Where(p => p.Status == PaymentStatus.Completed)
-            .ToListAsync(ct);
+            .Where(p => p.Status == PaymentStatus.Completed);
+
+        if (fromDate.HasValue)
+        {
+            tenantsQuery = tenantsQuery.Where(t => t.CreatedAt >= fromDate.Value);
+            subsQuery = subsQuery.Where(s => s.StartDate >= fromDate.Value || s.CreatedAt >= fromDate.Value);
+            paymentsQuery = paymentsQuery.Where(p => p.PaidAt >= fromDate.Value);
+        }
+        if (toDateExclusive.HasValue)
+        {
+            tenantsQuery = tenantsQuery.Where(t => t.CreatedAt < toDateExclusive.Value);
+            subsQuery = subsQuery.Where(s => s.StartDate < toDateExclusive.Value || s.CreatedAt < toDateExclusive.Value);
+            paymentsQuery = paymentsQuery.Where(p => p.PaidAt < toDateExclusive.Value);
+        }
+
+        var tenants = await tenantsQuery.ToListAsync(ct);
+        var subs = await subsQuery.ToListAsync(ct);
+        var payments = await paymentsQuery.ToListAsync(ct);
         var platformUsers = await _db.PlatformUsers.AsNoTracking().ToListAsync(ct);
 
+        string BucketKey(DateTime dt) => normalizedPeriod switch
+        {
+            "daily" => dt.ToString("yyyy-MM-dd"),
+            "weekly" => $"{dt.Year}-W{System.Globalization.ISOWeek.GetWeekOfYear(dt):D2}",
+            "yearly" => dt.ToString("yyyy"),
+            _ => dt.ToString("yyyy-MM")
+        };
+
+        string BucketLabel(DateTime dt) => normalizedPeriod switch
+        {
+            "daily" => dt.ToString("MMMM dd, yyyy"),
+            "weekly" => $"Week {System.Globalization.ISOWeek.GetWeekOfYear(dt)}, {dt.Year}",
+            "yearly" => dt.ToString("yyyy"),
+            _ => dt.ToString("MMMM yyyy")
+        };
+
         // 6 Platform BI Charts
-        var revByMonth = payments
-            .GroupBy(p => p.PaidAt.ToString("yyyy-MM"))
+        var revByPeriod = payments
+            .GroupBy(p => BucketKey(p.PaidAt))
             .OrderBy(g => g.Key)
-            .Select(g => new ChartPointDto { Label = g.Key, Value = g.Sum(x => x.Amount) })
+            .Select(g => new ChartPointDto { Label = BucketLabel(g.First().PaidAt), Value = g.Sum(x => x.Amount) })
             .ToList();
 
         var tenantsByStatus = tenants
@@ -80,11 +119,24 @@ public sealed class PlatformAdminService : IPlatformAdminService
             .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
             .ToList();
 
-        var tenantsByMonth = tenants
-            .GroupBy(t => t.CreatedAt.ToString("yyyy-MM"))
+        var tenantsByPeriod = tenants
+            .GroupBy(t => BucketKey(t.CreatedAt))
             .OrderBy(g => g.Key)
-            .Select(g => new ChartPointDto { Label = g.Key, Value = g.Count() })
+            .Select(g => new ChartPointDto { Label = BucketLabel(g.First().CreatedAt), Value = g.Count() })
             .ToList();
+
+        var periodTitle = char.ToUpperInvariant(normalizedPeriod[0]) + normalizedPeriod.Substring(1);
+        var totalSubRevenue = payments.Sum(p => p.Amount);
+        var activeCount = tenants.Count(t => t.Status == TenantStatus.Active);
+        var suspendedCount = tenants.Count(t => t.Status == TenantStatus.Suspended);
+        var activeSubCount = subs.Count(s => s.Status == SubscriptionStatus.Active);
+        var expiringCount = subs.Count(s => s.Status == SubscriptionStatus.Active && s.EndDate >= now && s.EndDate <= soon);
+
+        string revSubtitle = revByPeriod.Count == 0
+            ? $"No completed SaaS payments ({normalizedPeriod}) in range."
+            : revByPeriod.Count == 1
+                ? $"{revByPeriod[0].Label}: ₱{revByPeriod[0].Value:N2} collected."
+                : $"Latest ({revByPeriod[^1].Label}): ₱{revByPeriod[^1].Value:N0} • Total: ₱{totalSubRevenue:N0}.";
 
         var charts = new List<DashboardChartItemDto>
         {
@@ -94,9 +146,31 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Subscription Revenue Trend",
-                    Subtitle = "Monthly completed SaaS subscription payments (₱)",
+                    Subtitle = revSubtitle,
                     PrimarySeriesName = "Revenue (₱)",
-                    Points = revByMonth
+                    WhatItRepresents = "Tracks completed SaaS subscription revenue collected across all registered repair shop companies by period.",
+                    CurrentAnalysis = payments.Count == 0
+                        ? "No completed subscription payments were recorded in the selected date range."
+                        : $"Collected ₱{totalSubRevenue:N2} across {payments.Count:N0} subscription payment(s) ({normalizedPeriod} view).",
+                    Observations = new[]
+                    {
+                        $"Total Subscription Revenue: ₱{totalSubRevenue:N2} ({payments.Count:N0} payment(s)).",
+                        revByPeriod.Count > 0
+                            ? $"Peak Period: {revByPeriod.OrderByDescending(x => x.Value).First().Label} (₱{revByPeriod.Max(x => x.Value):N2})."
+                            : "No period buckets recorded."
+                    },
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Open Subscriptions & Payments",
+                            RecommendationTitle = "Review SaaS Billing & Payment History",
+                            Rationale = "Inspect individual company subscription renewals and payment receipts.",
+                            TargetModuleOrReport = "Subscriptions"
+                        }
+                    },
+                    Points = revByPeriod
                 }
             },
             new()
@@ -105,8 +179,26 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Companies by Status",
-                    Subtitle = $"Distribution across {tenants.Count} registered company(ies)",
+                    Subtitle = tenants.Count == 0 ? "No companies registered in range." : $"{activeCount:N0} Active, {suspendedCount:N0} Suspended out of {tenants.Count:N0} company(ies).",
                     PrimarySeriesName = "Companies",
+                    WhatItRepresents = "Shows the operational health of all onboarded tenant companies across Active, Pending, and Suspended states.",
+                    CurrentAnalysis = $"Out of {tenants.Count:N0} company(ies), {activeCount:N0} are Active and {suspendedCount:N0} are Suspended.",
+                    Observations = new[]
+                    {
+                        $"Active Companies: {activeCount:N0} ({(tenants.Count > 0 ? Math.Round((double)activeCount / tenants.Count * 100.0, 1) : 0):0.#}%).",
+                        $"Suspended Companies: {suspendedCount:N0}."
+                    },
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Manage Companies",
+                            RecommendationTitle = "Inspect Company Accounts & Provisioning",
+                            Rationale = "Open Companies to view full company profiles, owner accounts, and database status.",
+                            TargetModuleOrReport = "Companies"
+                        }
+                    },
                     Points = tenantsByStatus
                 }
             },
@@ -116,8 +208,24 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Subscriptions by Plan",
-                    Subtitle = "Active & historical plan adoption across companies",
+                    Subtitle = subsByPlan.Count == 0 ? "No subscriptions in range." : $"{subsByPlan[0].Label} leads with {subsByPlan[0].Value:N0} subscription(s).",
                     PrimarySeriesName = "Subscriptions",
+                    WhatItRepresents = "Compares tenant adoption across Starter, Professional, and Enterprise subscription tiers.",
+                    CurrentAnalysis = subsByPlan.Count == 0
+                        ? "No company subscriptions were found in the selected period."
+                        : $"{subsByPlan[0].Label} is the most adopted tier with {subsByPlan[0].Value:N0} out of {subs.Count:N0} subscription(s).",
+                    Observations = subsByPlan.Select(p => $"{p.Label} Plan: {p.Value:N0} subscription(s) ({(subs.Count > 0 ? Math.Round((double)p.Value / subs.Count * 100.0, 1) : 0):0.#}%).").ToList(),
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Review Subscription Plans",
+                            RecommendationTitle = "Inspect Tier Pricing & Feature Quotas",
+                            Rationale = "Review plan inclusions, exclusions, and limits in Subscription Plans.",
+                            TargetModuleOrReport = "SubscriptionPlans"
+                        }
+                    },
                     Points = subsByPlan
                 }
             },
@@ -127,8 +235,24 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Subscriptions by Billing Period",
-                    Subtitle = "Monthly vs. Quarterly vs. Yearly billing mix",
+                    Subtitle = subsByBilling.Count == 0 ? "No billing records in range." : $"{subsByBilling[0].Label} is most common ({subsByBilling[0].Value:N0} subscription(s)).",
                     PrimarySeriesName = "Subscriptions",
+                    WhatItRepresents = "Displays how tenants choose to pay—Monthly, Quarterly, or Yearly billing cycles.",
+                    CurrentAnalysis = subsByBilling.Count == 0
+                        ? "No subscription billing cycles recorded."
+                        : $"Across {subs.Count:N0} subscription(s), {subsByBilling[0].Label} leads with {subsByBilling[0].Value:N0} enrollment(s).",
+                    Observations = subsByBilling.Select(b => $"{b.Label} Billing: {b.Value:N0} subscription(s).").ToList(),
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Open Subscriptions",
+                            RecommendationTitle = "Manage Billing Cycles & Renewals",
+                            Rationale = "Change tenant plans or billing cycles from the Subscriptions module.",
+                            TargetModuleOrReport = "Subscriptions"
+                        }
+                    },
                     Points = subsByBilling
                 }
             },
@@ -138,8 +262,22 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Subscription Status Breakdown",
-                    Subtitle = "Active, Trial, Suspended, Expired & Cancelled counts",
+                    Subtitle = $"{activeSubCount:N0} Active • {expiringCount:N0} Expiring within 14 days.",
                     PrimarySeriesName = "Subscriptions",
+                    WhatItRepresents = "Monitors subscription lifecycle states (Active, Trial, Suspended, Expired, Cancelled) across all tenants.",
+                    CurrentAnalysis = $"There are {activeSubCount:N0} active subscription(s), with {expiringCount:N0} approaching renewal within the next 14 days.",
+                    Observations = subsByStatus.Select(s => $"{s.Label}: {s.Value:N0} subscription(s).").ToList(),
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Manage Expiring & Suspended Plans",
+                            RecommendationTitle = "Follow Up on Upcoming Renewals",
+                            Rationale = "Record renewal payments or reactivate suspended tenant subscriptions.",
+                            TargetModuleOrReport = "Subscriptions"
+                        }
+                    },
                     Points = subsByStatus
                 }
             },
@@ -149,9 +287,31 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Data = new BiChartResponseDto
                 {
                     Title = "Company Onboarding Trend",
-                    Subtitle = "New automotive repair shops onboarded per month",
+                    Subtitle = tenantsByPeriod.Count == 0 ? $"No new companies onboarded ({normalizedPeriod})." : $"{tenants.Count:N0} company(ies) onboarded across {tenantsByPeriod.Count} {normalizedPeriod} period(s).",
                     PrimarySeriesName = "New Companies",
-                    Points = tenantsByMonth
+                    WhatItRepresents = "Tracks the growth rate of new automotive repair shop tenants provisioned on the platform over time.",
+                    CurrentAnalysis = tenantsByPeriod.Count == 0
+                        ? "No new tenant companies were registered during the selected period."
+                        : $"A total of {tenants.Count:N0} company(ies) were onboarded, with {tenantsByPeriod[^1].Value:N0} registered in {tenantsByPeriod[^1].Label}.",
+                    Observations = new[]
+                    {
+                        $"Total Onboarded in Range: {tenants.Count:N0} company(ies).",
+                        tenantsByPeriod.Count > 0
+                            ? $"Latest Period ({tenantsByPeriod[^1].Label}): {tenantsByPeriod[^1].Value:N0} new company(ies)."
+                            : "No onboarding activity in range."
+                    },
+                    Recommendations = new[]
+                    {
+                        new BiRecommendedActionDto
+                        {
+                            ActionKey = "OpenModule",
+                            ButtonText = "Open Companies Directory",
+                            RecommendationTitle = "Register or Inspect Tenant Workspaces",
+                            Rationale = "Provision new repair shop companies or inspect existing tenant records.",
+                            TargetModuleOrReport = "Companies"
+                        }
+                    },
+                    Points = tenantsByPeriod
                 }
             }
         };
@@ -163,42 +323,42 @@ public sealed class PlatformAdminService : IPlatformAdminService
                 Col1 = t.CompanyName,
                 Col2 = t.BusinessEmail,
                 Col3 = t.Status.ToString(),
-                Col4 = t.CreatedAt.ToString("MM-dd-yyyy")
+                Col4 = t.CreatedAt.ToString("MMMM dd, yyyy")
             }).ToList(),
             ["ActiveTenants"] = tenants.Where(t => t.Status == TenantStatus.Active).Select(t => new PlatformKpiDetailRowDto
             {
                 Col1 = t.CompanyName,
                 Col2 = t.BusinessEmail,
                 Col3 = t.ContactNumber,
-                Col4 = t.CreatedAt.ToString("MM-dd-yyyy")
+                Col4 = t.CreatedAt.ToString("MMMM dd, yyyy")
             }).ToList(),
             ["SuspendedTenants"] = tenants.Where(t => t.Status == TenantStatus.Suspended).Select(t => new PlatformKpiDetailRowDto
             {
                 Col1 = t.CompanyName,
                 Col2 = t.SuspensionReason ?? "Suspended",
                 Col3 = t.BusinessEmail,
-                Col4 = t.SuspendedAt?.ToString("MM-dd-yyyy") ?? "-"
+                Col4 = t.SuspendedAt?.ToString("MMMM dd, yyyy") ?? "-"
             }).ToList(),
             ["ActiveSubscriptions"] = subs.Where(s => s.Status == SubscriptionStatus.Active).Select(s => new PlatformKpiDetailRowDto
             {
                 Col1 = s.Tenant?.CompanyName ?? "-",
                 Col2 = s.SubscriptionPlan?.Name ?? "-",
                 Col3 = $"{s.BillingPeriod} (₱{s.PriceAmount:N2})",
-                Col4 = "Ends " + s.EndDate.ToString("MM-dd-yyyy")
+                Col4 = "Ends " + s.EndDate.ToString("MMMM dd, yyyy")
             }).ToList(),
             ["ExpiringSoonSubscriptions"] = subs.Where(s => s.Status == SubscriptionStatus.Active && s.EndDate >= now && s.EndDate <= soon).Select(s => new PlatformKpiDetailRowDto
             {
                 Col1 = s.Tenant?.CompanyName ?? "-",
                 Col2 = s.SubscriptionPlan?.Name ?? "-",
                 Col3 = s.BillingPeriod.ToString(),
-                Col4 = "Ends " + s.EndDate.ToString("MM-dd-yyyy")
+                Col4 = "Ends " + s.EndDate.ToString("MMMM dd, yyyy")
             }).ToList(),
             ["TotalSubscriptionRevenue"] = payments.OrderByDescending(p => p.PaidAt).Take(50).Select(p => new PlatformKpiDetailRowDto
             {
                 Col1 = p.ReferenceNumber,
                 Col2 = p.Subscription?.Tenant?.CompanyName ?? "-",
                 Col3 = $"₱{p.Amount:N2} ({p.PaymentMethod})",
-                Col4 = p.PaidAt.ToString("MM-dd-yyyy")
+                Col4 = p.PaidAt.ToString("MMMM dd, yyyy")
             }).ToList(),
             ["PlatformUsersCount"] = platformUsers.Select(u => new PlatformKpiDetailRowDto
             {
@@ -568,7 +728,65 @@ public sealed class PlatformAdminService : IPlatformAdminService
 
         await _db.SaveChangesAsync(ct);
         await AuditAsync(actorUserId, "SubscriptionPayment.Recorded", nameof(Subscription), sub.Id,
-            $"Recorded payment {refNo} (₱{request.Amount:N2}); extended EndDate to {sub.EndDate:MM-dd-yyyy}.", ct);
+            $"Recorded payment {refNo} (₱{request.Amount:N2}); extended EndDate to {sub.EndDate:MMMM dd, yyyy}.", ct);
+    }
+
+    public async Task<PagedResult<SubscriptionPaymentHistoryDto>> GetSubscriptionPaymentsAsync(
+        string? search,
+        int pageNumber,
+        int pageSize,
+        CancellationToken ct = default)
+    {
+        var page = Math.Max(1, pageNumber);
+        var size = Math.Clamp(pageSize, 1, 100);
+
+        var q = _db.SubscriptionPayments
+            .Include(p => p.Subscription)
+                .ThenInclude(s => s.Tenant)
+            .Include(p => p.Subscription)
+                .ThenInclude(s => s.SubscriptionPlan)
+            .AsNoTracking()
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            q = q.Where(p =>
+                p.ReferenceNumber.ToLower().Contains(term) ||
+                p.Subscription.Tenant.CompanyName.ToLower().Contains(term) ||
+                p.Subscription.SubscriptionPlan.Name.ToLower().Contains(term) ||
+                (p.Notes != null && p.Notes.ToLower().Contains(term)));
+        }
+
+        var total = await q.CountAsync(ct);
+        var items = await q
+            .OrderByDescending(p => p.PaidAt)
+            .ThenByDescending(p => p.Id)
+            .Skip((page - 1) * size)
+            .Take(size)
+            .Select(p => new SubscriptionPaymentHistoryDto
+            {
+                Id = p.Id,
+                SubscriptionId = p.SubscriptionId,
+                CompanyName = p.Subscription.Tenant.CompanyName,
+                PlanName = p.Subscription.SubscriptionPlan.Name,
+                BillingPeriod = p.Subscription.BillingPeriod.ToString(),
+                ReferenceNumber = p.ReferenceNumber,
+                Amount = p.Amount,
+                PaymentMethod = p.PaymentMethod.ToString(),
+                Status = p.Status.ToString(),
+                PaidAt = p.PaidAt,
+                Notes = p.Notes
+            })
+            .ToListAsync(ct);
+
+        return new PagedResult<SubscriptionPaymentHistoryDto>
+        {
+            Items = items,
+            TotalCount = total,
+            PageNumber = page,
+            PageSize = size
+        };
     }
 
     public async Task SuspendSubscriptionAsync(int subscriptionId, int? actorUserId, CancellationToken ct = default)

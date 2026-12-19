@@ -12,6 +12,8 @@ public sealed class AuthResponseDto
     public string Email { get; set; } = string.Empty;
     public int? TenantId { get; set; }
     public string? CompanyName { get; set; }
+    public string? PlanCode { get; set; }
+    public string? PlanName { get; set; }
     public IReadOnlyList<string> Roles { get; set; } = Array.Empty<string>();
     public IReadOnlyList<string> Permissions { get; set; } = Array.Empty<string>();
     public IReadOnlyList<int> AuthorizedBranchIds { get; set; } = Array.Empty<int>();

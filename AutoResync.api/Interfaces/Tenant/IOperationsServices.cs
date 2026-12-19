@@ -26,6 +26,8 @@ public interface IEquipmentService
     Task<EquipmentDto> UpdateAsync(int id, SaveEquipmentRequestDto request, CancellationToken ct = default);
     Task SoftDeleteAsync(int id, CancellationToken ct = default);
     Task RestoreAsync(int id, CancellationToken ct = default);
+    Task<EquipmentDto> AddStockAsync(int id, int quantityToAdd, CancellationToken ct = default);
+    Task<EquipmentDto> DeductStockAsync(int id, DeductEquipmentStockRequestDto request, CancellationToken ct = default);
 
     Task<PagedResult<EquipmentRequestDto>> GetRequestsAsync(int pageNumber, int pageSize, CancellationToken ct = default);
     Task<EquipmentRequestDto> CreateRequestAsync(CreateEquipmentRequestDto request, CancellationToken ct = default);

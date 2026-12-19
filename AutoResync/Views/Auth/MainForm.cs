@@ -21,6 +21,7 @@ using AutoResync.Views.Platform.PlatformUsers;
 using AutoResync.Views.Platform.Subscriptions;
 using AutoResync.Views.Platform.Tenants;
 using AutoResync.Views.Platform.Terms;
+using AutoResync.Views.Tenant.AuditLogs;
 using AutoResync.Views.Tenant.Branches;
 using AutoResync.Views.Tenant.Customers;
 using AutoResync.Views.Tenant.Dashboard;
@@ -32,6 +33,7 @@ using AutoResync.Views.Tenant.Loyalty;
 using AutoResync.Views.Tenant.Payments;
 using AutoResync.Views.Tenant.RepairJobs;
 using AutoResync.Views.Tenant.Reports;
+using AutoResync.Views.Tenant.Subscription;
 using AutoResync.Views.Tenant.Vehicles;
 
 namespace AutoResync.Views.Auth
@@ -56,16 +58,17 @@ namespace AutoResync.Views.Auth
             InitializeComponent();
             DoubleBuffered = true;
             KeyPreview = true;
-            MinimumSize = new Size(1024, 680);
+            MinimumSize = new Size(1200, 720);
             _busyBar = new BusyStatusBarControl();
 
-            // Compact bottom Cloud Sync bar (shows Online/Offline status, pending count, Simulate Offline toggle, Sync Now)
+            // Cloud Sync footer bar hidden per UI preference (offline caching & sync run silently in background)
             _syncBar = new Panel
             {
                 Dock = DockStyle.Bottom,
                 Height = 36,
                 BackColor = Theme.Surface,
-                Padding = new Padding(16, 4, 16, 4)
+                Padding = new Padding(16, 4, 16, 4),
+                Visible = false
             };
             _syncBar.Paint += (s, e) =>
             {
@@ -102,7 +105,8 @@ namespace AutoResync.Views.Auth
                 Font = Theme.CaptionFont,
                 ForeColor = Theme.TextSecondary,
                 Padding = new Padding(0, 4, 0, 0),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Visible = false
             };
             _chkSimulateOffline.CheckedChanged += async (s, e) =>
             {
@@ -383,7 +387,7 @@ namespace AutoResync.Views.Auth
                     return new AuditLogsPage(_apiClient, ShowToast);
 
                 case "Overview":
-                    return new TenantDashboardPage(_apiClient);
+                    return new TenantDashboardPage(_apiClient, ShowToast);
                 case "Branches":
                     return new BranchesPage(_apiClient, ShowToast);
                 case "Employees":
@@ -405,9 +409,15 @@ namespace AutoResync.Views.Auth
                 case "Complaints":
                     return new FeedbackPage(_apiClient, ShowToast, true);
                 case "Loyalty":
+                    if (UserSession.IsStarterPlan)
+                        return new PlaceholderModulePage("Retention & Loyalty", "Not included in the Starter Plan.", "Upgrade to Professional or Enterprise to unlock Customer Retention, Loyalty Programs, and Promo Discounts.");
                     return new RetentionPage(_apiClient, ShowToast);
                 case "Reports":
                     return new ReportsPage(_apiClient, ShowToast);
+                case "TenantAuditLogs":
+                    return new TenantAuditLogsPage(_apiClient, ShowToast);
+                case "MySubscription":
+                    return new MySubscriptionPage(_apiClient, ShowToast);
                 default:
                     return new PlaceholderModulePage(moduleKey, "Module workspace.", "Ready for implementation.");
             }
@@ -441,12 +451,19 @@ namespace AutoResync.Views.Auth
                 new NavItemDefinition { Key = "Feedback", Label = "Feedback", Icon = "\uE8BD" },
                 new NavItemDefinition { Key = "Complaints", Label = "Complaints", Icon = "\uE7BA" },
                 new NavItemDefinition { Key = "Loyalty", Label = "Retention", Icon = "\uE734" },
-                new NavItemDefinition { Key = "Reports", Label = "Reports", Icon = "\uE9F9" }
+                new NavItemDefinition { Key = "Reports", Label = "Reports", Icon = "\uE9F9" },
+                new NavItemDefinition { Key = "TenantAuditLogs", Label = "Audit Logs", Icon = "\uE81C" },
+                new NavItemDefinition { Key = "MySubscription", Label = "My Subscription", Icon = "\uE8C7" }
             };
 
             var allowed = new HashSet<string>(
                 UserSession.AuthorizedNavigationModules ?? new List<string>(),
                 StringComparer.OrdinalIgnoreCase);
+
+            if (UserSession.IsStarterPlan)
+            {
+                allowed.Remove("Loyalty");
+            }
 
             return catalog.Where(item => allowed.Contains(item.Key)).ToList();
         }

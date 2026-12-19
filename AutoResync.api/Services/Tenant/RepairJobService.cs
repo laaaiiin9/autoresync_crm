@@ -39,8 +39,29 @@ public sealed class RepairJobService : IRepairJobService
             q = q.Where(r => _tenantContext.AuthorizedBranchIds.Contains(r.BranchId));
         if (query.BranchId.HasValue) q = q.Where(r => r.BranchId == query.BranchId.Value);
         if (query.Status.HasValue) q = q.Where(r => r.Status == query.Status.Value);
-        if (query.MechanicEmployeeId.HasValue)
+
+        // Mechanic-only users can only view Repair Jobs currently assigned to them
+        bool isMechanicOnly = _tenantContext.UserId.HasValue
+            && await _db.UserRoles.AsNoTracking().AnyAsync(ur => ur.UserId == _tenantContext.UserId.Value && ur.Role.Name == SystemRoles.Mechanic, ct)
+            && !await _db.UserRoles.AsNoTracking().AnyAsync(ur => ur.UserId == _tenantContext.UserId.Value &&
+                (ur.Role.Name == SystemRoles.Owner || ur.Role.Name == SystemRoles.Manager || ur.Role.Name == SystemRoles.Receptionist), ct);
+
+        if (isMechanicOnly)
+        {
+            var selfEmpId = await _db.Employees.AsNoTracking()
+                .Where(e => e.UserId == _tenantContext.UserId!.Value && !e.IsDeleted)
+                .Select(e => (int?)e.Id)
+                .FirstOrDefaultAsync(ct);
+
+            if (selfEmpId.HasValue)
+                q = q.Where(r => r.Assignments.Any(a => a.IsCurrent && a.MechanicEmployeeId == selfEmpId.Value));
+            else
+                q = q.Where(r => false);
+        }
+        else if (query.MechanicEmployeeId.HasValue)
+        {
             q = q.Where(r => r.Assignments.Any(a => a.IsCurrent && a.MechanicEmployeeId == query.MechanicEmployeeId.Value));
+        }
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
@@ -63,12 +84,21 @@ public sealed class RepairJobService : IRepairJobService
             .ToList();
 
         var perfLookup = await BuildMechanicPerformanceLookupAsync(mechanicIds, ct);
+        var jobIds = rows.Select(r => r.Id).ToList();
+        var latestRemarksLookup = await _db.RepairStatusHistory.AsNoTracking()
+            .Where(h => jobIds.Contains(h.RepairJobId) && h.Remarks != null && h.Remarks != "")
+            .OrderByDescending(h => h.CreatedAt)
+            .ThenByDescending(h => h.Id)
+            .GroupBy(h => h.RepairJobId)
+            .Select(g => new { JobId = g.Key, Remarks = g.First().Remarks })
+            .ToDictionaryAsync(x => x.JobId, x => x.Remarks, ct);
 
         var items = rows.Select(r =>
         {
             var mechId = r.Assignments.FirstOrDefault(a => a.IsCurrent)?.MechanicEmployeeId;
             var perf = mechId.HasValue && perfLookup.TryGetValue(mechId.Value, out var p) ? p.Indicator : "-";
-            return Map(r, perf);
+            latestRemarksLookup.TryGetValue(r.Id, out var remarks);
+            return Map(r, perf, remarks);
         }).ToList();
 
         return new PagedResult<RepairJobDto> { Items = items, TotalCount = total, PageNumber = page, PageSize = size };
@@ -89,7 +119,14 @@ public sealed class RepairJobService : IRepairJobService
             var lookup = await BuildMechanicPerformanceLookupAsync(new List<int> { mechId.Value }, ct);
             if (lookup.TryGetValue(mechId.Value, out var p)) perf = p.Indicator;
         }
-        return Map(entity, perf);
+        var latestRemarks = await _db.RepairStatusHistory.AsNoTracking()
+            .Where(h => h.RepairJobId == entity.Id && h.Remarks != null && h.Remarks != "")
+            .OrderByDescending(h => h.CreatedAt)
+            .ThenByDescending(h => h.Id)
+            .Select(h => h.Remarks)
+            .FirstOrDefaultAsync(ct);
+
+        return Map(entity, perf, latestRemarks);
     }
 
     public async Task<RepairJobDto> CreateAsync(CreateRepairJobRequestDto request, CancellationToken ct = default)
@@ -149,7 +186,7 @@ public sealed class RepairJobService : IRepairJobService
 
     public async Task<RepairJobDto> UpdateAsync(int id, UpdateRepairJobRequestDto request, CancellationToken ct = default)
     {
-        var job = await _db.RepairJobs.FirstOrDefaultAsync(r => r.Id == id, ct)
+        var job = await _db.RepairJobs.Include(r => r.Services).FirstOrDefaultAsync(r => r.Id == id, ct)
             ?? throw new NotFoundException(nameof(RepairJob), id);
 
         if (job.Status is RepairJobStatus.Completed or RepairJobStatus.Cancelled)
@@ -160,6 +197,10 @@ public sealed class RepairJobService : IRepairJobService
         job.ReportedIssue = request.ReportedIssue.Trim();
         job.InspectionNotes = request.InspectionNotes?.Trim();
         job.EstimatedCost = request.EstimatedCost;
+        if (!job.Services.Any())
+        {
+            job.TotalCost = request.EstimatedCost;
+        }
         job.UpdatedBy = _tenantContext.UserId;
 
         await _db.SaveChangesAsync(ct);
@@ -198,6 +239,30 @@ public sealed class RepairJobService : IRepairJobService
             throw new DomainException("Cancelled repair jobs cannot transition to another status.");
         if (job.Status == RepairJobStatus.Completed && request.NewStatus != RepairJobStatus.Completed)
             throw new DomainException("Completed repair jobs cannot be reopened.");
+
+        bool isMechanicOnly = _tenantContext.UserId.HasValue && await _db.UserRoles.AsNoTracking()
+            .AnyAsync(ur => ur.UserId == _tenantContext.UserId.Value && ur.Role.Name == SystemRoles.Mechanic, ct)
+            && !await _db.UserRoles.AsNoTracking()
+            .AnyAsync(ur => ur.UserId == _tenantContext.UserId.Value &&
+                (ur.Role.Name == SystemRoles.Owner || ur.Role.Name == SystemRoles.Manager || ur.Role.Name == SystemRoles.Receptionist), ct);
+
+        if (isMechanicOnly)
+        {
+            if (request.NewStatus is not (RepairJobStatus.InProgress or RepairJobStatus.OnHold or RepairJobStatus.AwaitingApproval or RepairJobStatus.Completed))
+            {
+                throw new DomainException("Mechanics can only update status to InProgress, OnHold, AwaitingApproval, or Completed.");
+            }
+            if ((int)request.NewStatus < (int)job.Status)
+            {
+                throw new DomainException($"Cannot revert repair job status backward from {job.Status} to {request.NewStatus}.");
+            }
+        }
+
+        if ((request.NewStatus == RepairJobStatus.AwaitingApproval || request.NewStatus == RepairJobStatus.OnHold)
+            && string.IsNullOrWhiteSpace(request.Remarks))
+        {
+            throw new DomainException($"Remarks are required when setting status to {request.NewStatus} so the receptionist/manager knows the details.");
+        }
 
         var previous = job.Status;
         job.Status = request.NewStatus;
@@ -399,7 +464,7 @@ public sealed class RepairJobService : IRepairJobService
         return result;
     }
 
-    private static RepairJobDto Map(RepairJob r, string mechanicPerformance = "-") => new()
+    private static RepairJobDto Map(RepairJob r, string mechanicPerformance = "-", string? latestRemarks = null) => new()
     {
         Id = r.Id,
         BranchId = r.BranchId,
@@ -413,6 +478,7 @@ public sealed class RepairJobService : IRepairJobService
         ReportedIssue = r.ReportedIssue,
         InspectionNotes = r.InspectionNotes,
         Status = r.Status.ToString(),
+        LatestRemarks = latestRemarks,
         EstimatedCost = r.EstimatedCost,
         TotalCost = r.TotalCost,
         AssignedMechanicName = r.Assignments.FirstOrDefault(a => a.IsCurrent)?.MechanicEmployee is { } m

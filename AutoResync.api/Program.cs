@@ -40,10 +40,21 @@ if (args.Contains("--seed-demo", StringComparer.OrdinalIgnoreCase))
     {
         try
         {
+            var latestSub = await platformDb.Subscriptions
+                .Include(s => s.SubscriptionPlan)
+                .AsNoTracking()
+                .Where(s => s.TenantId == t.Id && !s.IsDeleted)
+                .OrderByDescending(s => s.EndDate)
+                .ThenByDescending(s => s.Id)
+                .FirstOrDefaultAsync();
+            var maxBranches = latestSub?.SubscriptionPlan?.MaxBranches > 0
+                ? latestSub.SubscriptionPlan.MaxBranches
+                : 1;
+
             var connStr = await resolver.GetConnectionStringAsync(t.Id);
             var options = new DbContextOptionsBuilder<TenantDbContext>().UseSqlServer(connStr).Options;
             using var tenantDb = new TenantDbContext(options);
-            var seeded = await TenantDemoDataSeeder.SeedMainTransactionsAsync(tenantDb, 200);
+            var seeded = await TenantDemoDataSeeder.SeedMainTransactionsAsync(tenantDb, 250, default, maxBranches);
             Console.WriteLine($"[SeedDemo] Tenant {t.Id} ({t.CompanyName}): seeded {seeded} main transaction(s).");
         }
         catch (Exception ex)
@@ -59,9 +70,8 @@ app.UseExceptionHandler();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.UseHttpsRedirection();
 }
-
-app.UseHttpsRedirection();
 
 app.UseAuthentication();
 app.UseMiddleware<TenantResolutionMiddleware>();

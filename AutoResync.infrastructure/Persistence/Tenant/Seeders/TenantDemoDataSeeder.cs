@@ -20,8 +20,9 @@ public static class TenantDemoDataSeeder
 {
     public static async Task<int> SeedMainTransactionsAsync(
         TenantDbContext db,
-        int transactionCount = 200,
-        CancellationToken ct = default)
+        int transactionCount = 250,
+        CancellationToken ct = default,
+        int maxBranches = 3)
     {
         // Idempotency guard: if seeded repair jobs already exist, still ensure engagement data (feedbacks, complaints, inquiries) is topped up
         var alreadySeeded = await db.RepairJobs.IgnoreQueryFilters()
@@ -33,7 +34,8 @@ public static class TenantDemoDataSeeder
 
         var rng = new Random(20261201);
 
-        // 1. Ensure 3 Branches exist for multi-branch BI comparison
+        // 1. Ensure Branches exist up to plan's maxBranches (capped at 3) for multi-branch BI comparison
+        var targetBranches = Math.Clamp(maxBranches, 1, 3);
         var branches = await db.Branches.IgnoreQueryFilters().Where(b => !b.IsDeleted).ToListAsync(ct);
         var extraBranches = new[]
         {
@@ -43,7 +45,7 @@ public static class TenantDemoDataSeeder
 
         foreach (var (code, name, addr, phone, email) in extraBranches)
         {
-            if (branches.Count >= 3) break;
+            if (branches.Count >= targetBranches) break;
             if (!await db.Branches.IgnoreQueryFilters().AnyAsync(b => b.Code == code, ct))
             {
                 var b = new Branch

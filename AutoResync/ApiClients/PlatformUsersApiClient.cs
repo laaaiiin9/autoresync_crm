@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using AutoResync.Models.Common;
-using AutoResync.Models.PlatformUsers;
+using AutoResync.DTOs.Platform;
 using AutoResync.Services.Api;
 
 namespace AutoResync.ApiClients

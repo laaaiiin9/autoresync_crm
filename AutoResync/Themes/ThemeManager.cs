@@ -175,6 +175,12 @@ namespace AutoResync.Themes
                 }
                 else if (ctrl is DateTimePicker dtp)
                 {
+                    dtp.Format = DateTimePickerFormat.Custom;
+                    dtp.CustomFormat = "MMMM dd, yyyy";
+                    if (dtp.Width > 0 && dtp.Width < 168 && dtp.Dock == DockStyle.None)
+                    {
+                        dtp.Width = 168;
+                    }
                     dtp.CalendarMonthBackground = Theme.Surface;
                     dtp.CalendarTitleBackColor = Theme.SlateBlue;
                     dtp.CalendarTitleForeColor = Color.White;
@@ -326,10 +332,16 @@ namespace AutoResync.Themes
                 dgv.CellDoubleClick += (s, e) =>
                 {
                     if (e.RowIndex < 0 || e.RowIndex >= dgv.Rows.Count) return;
+                    if (Equals(dgv.Tag, "NoAutoRowModal")) return;
                     Form host = dgv.FindForm();
-                    if (host != null && string.Equals(host.GetType().Name, "DrilldownTableModal", StringComparison.Ordinal))
+                    if (host != null)
                     {
-                        return;
+                        string hostName = host.GetType().Name;
+                        if (string.Equals(hostName, "DrilldownTableModal", StringComparison.Ordinal) ||
+                            string.Equals(hostName, "PlatformRecordDetailModal", StringComparison.Ordinal))
+                        {
+                            return;
+                        }
                     }
                     ShowRowDetailsModal(dgv, dgv.Rows[e.RowIndex]);
                 };
@@ -656,6 +668,11 @@ namespace AutoResync.Themes
 
         private static void StyleTextBox(TextBox tb)
         {
+            if (tb.BorderStyle == BorderStyle.None ||
+                (tb.Parent != null && string.Equals(tb.Parent.Tag as string, "ModernInputHost", StringComparison.Ordinal)))
+            {
+                return;
+            }
             tb.BackColor = tb.ReadOnly ? Theme.CanvasBackground : Theme.InputBackground;
             tb.ForeColor = Theme.TextPrimary;
             tb.BorderStyle = BorderStyle.FixedSingle;
@@ -767,10 +784,16 @@ namespace AutoResync.Themes
         private static void StyleLabel(Label lbl)
         {
             string name = (lbl.Name ?? string.Empty).ToLowerInvariant();
-            if (name.Contains("error"))
+            if (name == "lblerror" || name.EndsWith("errorbanner"))
             {
                 lbl.BackColor = Theme.ErrorBannerBg;
                 lbl.ForeColor = Theme.ErrorBannerText;
+                return;
+            }
+            if (name.Contains("error"))
+            {
+                lbl.BackColor = Color.Transparent;
+                lbl.ForeColor = Theme.DialogError;
                 return;
             }
             if (name.Contains("title") && !name.Contains("subtitle"))
@@ -789,6 +812,141 @@ namespace AutoResync.Themes
                 return;
             }
             lbl.ForeColor = Theme.TextPrimary;
+        }
+
+        /// <summary>
+        /// Upgrades flat FixedSingle TextBoxes inside a form/container to rounded modern input frames
+        /// (#94A3B8 border, #1D4ED8 focus ring, clean padding) matching BaseDialog / FormField.
+        /// Preserves Visual Studio Designer compatibility by wrapping at runtime.
+        /// </summary>
+        public static void ApplyModernInputFrames(Control root)
+        {
+            if (root == null || root.IsDisposed) return;
+
+            var snapshot = new Control[root.Controls.Count];
+            root.Controls.CopyTo(snapshot, 0);
+
+            foreach (Control ctrl in snapshot)
+            {
+                if (ctrl == null || ctrl.IsDisposed) continue;
+                if (string.Equals(ctrl.Tag as string, "ModernInputHost", StringComparison.Ordinal)) continue;
+
+                if (ctrl is Label lbl && lbl.Name != null && lbl.Name.StartsWith("lblSec", StringComparison.OrdinalIgnoreCase))
+                {
+                    lbl.ForeColor = Theme.DialogPrimary;
+                    lbl.Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+                    continue;
+                }
+
+                if (ctrl is TextBox tb && tb.Parent != null && !string.Equals(tb.Parent.Tag as string, "ModernInputHost", StringComparison.Ordinal))
+                {
+                    WrapTextBoxInRoundedFrame(tb);
+                    continue;
+                }
+
+                if (ctrl.HasChildren && !(ctrl is DataGridView))
+                {
+                    ApplyModernInputFrames(ctrl);
+                }
+            }
+        }
+
+        public static Panel WrapTextBoxInRoundedFrame(TextBox tb, int minHeight = 34)
+        {
+            if (tb == null || tb.Parent == null) return null;
+            if (string.Equals(tb.Parent.Tag as string, "ModernInputHost", StringComparison.Ordinal))
+                return tb.Parent as Panel;
+
+            Control parent = tb.Parent;
+            int zIndex = parent.Controls.GetChildIndex(tb);
+            bool isTableCell = parent is TableLayoutPanel;
+            TableLayoutPanelCellPosition cellPos = isTableCell
+                ? ((TableLayoutPanel)parent).GetPositionFromControl(tb)
+                : new TableLayoutPanelCellPosition(-1, -1);
+
+            int frameHeight = tb.Multiline ? Math.Max(72, tb.Height + 10) : Math.Max(minHeight, tb.Height + 8);
+            var host = new Panel
+            {
+                Tag = "ModernInputHost",
+                BackColor = Color.White,
+                Dock = tb.Dock,
+                Anchor = tb.Anchor,
+                Location = new Point(tb.Left, Math.Max(0, tb.Top - 2)),
+                Size = new Size(tb.Width, frameHeight),
+                MinimumSize = new Size(0, frameHeight),
+                Margin = tb.Margin,
+                TabIndex = tb.TabIndex,
+                Visible = tb.Visible
+            };
+            EnableDoubleBuffering(host);
+
+            bool focused = false;
+            host.Paint += (s, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle rect = new Rectangle(0, 0, Math.Max(1, host.Width - 1), Math.Max(1, host.Height - 1));
+                using (GraphicsPath path = Theme.CreateRoundedRectPath(rect, 6))
+                {
+                    using (var fill = new SolidBrush(tb.ReadOnly ? Color.FromArgb(248, 250, 252) : Color.White))
+                        e.Graphics.FillPath(fill, path);
+                    using (var pen = new Pen(focused ? Theme.DialogPrimary : Theme.DialogInputBorder, focused ? 1.6f : 1f))
+                        e.Graphics.DrawPath(pen, path);
+                }
+            };
+
+            tb.Enter += (s, e) => { focused = true; host.Invalidate(); };
+            tb.Leave += (s, e) => { focused = false; host.Invalidate(); };
+            host.Click += (s, e) => tb.Focus();
+
+            parent.SuspendLayout();
+            try
+            {
+                parent.Controls.Remove(tb);
+                tb.Tag = "NoTheme";
+                tb.MinimumSize = Size.Empty;
+                tb.BorderStyle = BorderStyle.None;
+                tb.Dock = DockStyle.None;
+                tb.Font = new Font("Segoe UI", 10f, FontStyle.Regular);
+                tb.BackColor = tb.ReadOnly ? Color.FromArgb(248, 250, 252) : Color.White;
+                tb.ForeColor = Theme.DialogTextPrimary;
+
+                Action layoutInner = () =>
+                {
+                    int padX = 10;
+                    int innerW = Math.Max(20, host.ClientSize.Width - padX * 2);
+                    if (tb.Multiline)
+                    {
+                        tb.Location = new Point(padX, 8);
+                        tb.Size = new Size(innerW, Math.Max(20, host.ClientSize.Height - 16));
+                    }
+                    else
+                    {
+                        int y = Math.Max(4, (host.ClientSize.Height - tb.PreferredHeight) / 2);
+                        tb.Location = new Point(padX, y);
+                        tb.Size = new Size(innerW, tb.PreferredHeight);
+                    }
+                };
+
+                host.Controls.Add(tb);
+                host.Resize += (s, e) => layoutInner();
+                layoutInner();
+
+                if (isTableCell)
+                {
+                    ((TableLayoutPanel)parent).Controls.Add(host, cellPos.Column, cellPos.Row);
+                }
+                else
+                {
+                    parent.Controls.Add(host);
+                    parent.Controls.SetChildIndex(host, zIndex);
+                }
+            }
+            finally
+            {
+                parent.ResumeLayout(true);
+            }
+
+            return host;
         }
 
         private static void StylePanel(Panel pnl)

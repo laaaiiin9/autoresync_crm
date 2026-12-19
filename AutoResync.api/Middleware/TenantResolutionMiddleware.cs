@@ -49,12 +49,15 @@ public sealed class TenantResolutionMiddleware
                     }
                 }
 
-                var branchIds = context.User.FindAll("branch_id")
-                    .Select(c => int.TryParse(c.Value, out var b) ? b : (int?)null)
-                    .Where(b => b.HasValue)
-                    .Select(b => b!.Value)
-                    .Distinct()
-                    .ToList();
+                var isOwner = context.User.IsInRole(AutoResync.domain.Common.SystemRoles.Owner);
+                var branchIds = isOwner
+                    ? new List<int>()
+                    : context.User.FindAll("branch_id")
+                        .Select(c => int.TryParse(c.Value, out var b) ? b : (int?)null)
+                        .Where(b => b.HasValue)
+                        .Select(b => b!.Value)
+                        .Distinct()
+                        .ToList();
 
                 tenantContext.SetContext(scope, userId, emailClaim, tenantId, connectionString, branchIds);
             }

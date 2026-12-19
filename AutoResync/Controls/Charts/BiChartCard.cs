@@ -21,6 +21,7 @@ namespace AutoResync.Controls.Charts
         private readonly Panel _header;
         private readonly Label _lblTitle;
         private readonly Label _lblSubtitle;
+        private readonly ToolTip _subtitleTooltip;
         private readonly CanvasPanel _canvas;
         private readonly Label _lblEmpty;
 
@@ -29,6 +30,9 @@ namespace AutoResync.Controls.Charts
         private bool _isColumnLineCombo;
         private int _hoveredIndex = -1;
         private Point _mousePos = Point.Empty;
+
+        private Action _onChartClicked;
+        private Action<ChartPointDto, int> _onDataPointClicked;
 
         private readonly List<HitRegion> _hitRegions = new List<HitRegion>();
 
@@ -82,7 +86,7 @@ namespace AutoResync.Controls.Charts
             _header = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 48,
+                Height = 58,
                 BackColor = Theme.Surface
             };
 
@@ -100,9 +104,13 @@ namespace AutoResync.Controls.Charts
                 Text = string.Empty,
                 Font = Theme.CaptionFont,
                 ForeColor = Theme.TextSecondary,
-                AutoSize = true,
-                Location = new Point(0, 22)
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(0, 22),
+                Size = new Size(424, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
+            _subtitleTooltip = new ToolTip();
 
             _header.Controls.Add(_lblTitle);
             _header.Controls.Add(_lblSubtitle);
@@ -114,6 +122,7 @@ namespace AutoResync.Controls.Charts
             };
             _canvas.Paint += Canvas_Paint;
             _canvas.MouseMove += Canvas_MouseMove;
+            _canvas.MouseClick += Canvas_MouseClick;
             _canvas.MouseLeave += (s, e) =>
             {
                 if (_hoveredIndex != -1)
@@ -136,6 +145,44 @@ namespace AutoResync.Controls.Charts
             Controls.Add(_canvas);
             Controls.Add(_lblEmpty);
             Controls.Add(_header);
+
+            MouseClick += CardHeaderOrBody_MouseClick;
+            _header.MouseClick += CardHeaderOrBody_MouseClick;
+            _lblTitle.MouseClick += CardHeaderOrBody_MouseClick;
+            _lblSubtitle.MouseClick += CardHeaderOrBody_MouseClick;
+            _lblEmpty.MouseClick += CardHeaderOrBody_MouseClick;
+        }
+
+        public void AttachInteractiveClick(Action onChartClicked, Action<ChartPointDto, int> onDataPointClicked = null)
+        {
+            _onChartClicked = onChartClicked;
+            _onDataPointClicked = onDataPointClicked;
+            bool clickable = onChartClicked != null || onDataPointClicked != null;
+            System.Windows.Forms.Cursor hand = clickable ? Cursors.Hand : Cursors.Default;
+            this.Cursor = hand;
+            _header.Cursor = hand;
+            _lblTitle.Cursor = hand;
+            _lblSubtitle.Cursor = hand;
+            _canvas.Cursor = hand;
+            _lblEmpty.Cursor = hand;
+        }
+
+        private void CardHeaderOrBody_MouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            _onChartClicked?.Invoke();
+        }
+
+        private void Canvas_MouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            int hitIdx = HitTestPoint(e.Location);
+            if (hitIdx >= 0 && _data != null && _data.Points != null && hitIdx < _data.Points.Count && _onDataPointClicked != null)
+            {
+                _onDataPointClicked.Invoke(_data.Points[hitIdx], hitIdx);
+                return;
+            }
+            _onChartClicked?.Invoke();
         }
 
         public void ApplyTheme()
@@ -162,6 +209,7 @@ namespace AutoResync.Controls.Charts
                 : ("Visual breakdown of " + title.ToLowerInvariant() + ".");
             _lblTitle.Text = title;
             _lblSubtitle.Text = subtitle;
+            _subtitleTooltip.SetToolTip(_lblSubtitle, subtitle);
 
             bool hasPoints = data != null && data.Points != null && data.Points.Count > 0;
             _canvas.Visible = hasPoints;
@@ -169,18 +217,15 @@ namespace AutoResync.Controls.Charts
             _canvas.Invalidate();
         }
 
-        private void Canvas_MouseMove(object sender, MouseEventArgs e)
+        private int HitTestPoint(Point location)
         {
-            _mousePos = e.Location;
-            int found = -1;
-
             for (int i = 0; i < _hitRegions.Count; i++)
             {
                 HitRegion hr = _hitRegions[i];
                 if (hr.IsPie)
                 {
-                    float dx = e.X - hr.PieCenter.X;
-                    float dy = e.Y - hr.PieCenter.Y;
+                    float dx = location.X - hr.PieCenter.X;
+                    float dy = location.Y - hr.PieCenter.Y;
                     float dist = (float)Math.Sqrt(dx * dx + dy * dy);
                     if (dist <= hr.PieRadius)
                     {
@@ -189,17 +234,22 @@ namespace AutoResync.Controls.Charts
                         float rel = (angle - hr.StartAngle + 360f) % 360f;
                         if (rel <= hr.SweepAngle)
                         {
-                            found = hr.Index;
-                            break;
+                            return hr.Index;
                         }
                     }
                 }
-                else if (hr.Bounds.Contains(e.Location))
+                else if (hr.Bounds.Contains(location))
                 {
-                    found = hr.Index;
-                    break;
+                    return hr.Index;
                 }
             }
+            return -1;
+        }
+
+        private void Canvas_MouseMove(object sender, MouseEventArgs e)
+        {
+            _mousePos = e.Location;
+            int found = HitTestPoint(e.Location);
 
             if (found != _hoveredIndex)
             {
@@ -227,7 +277,7 @@ namespace AutoResync.Controls.Charts
 
             if (!_isColumnLineCombo && (_chartType == SeriesChartType.Pie || _chartType == SeriesChartType.Doughnut))
             {
-                DrawPieChart(g, bounds, points);
+                DrawPieChart(g, bounds, points, isDoughnut: _chartType == SeriesChartType.Doughnut);
             }
             else if (!_isColumnLineCombo && _chartType == SeriesChartType.Bar)
             {
@@ -526,7 +576,7 @@ namespace AutoResync.Controls.Charts
             }
         }
 
-        private void DrawPieChart(Graphics g, Rectangle bounds, List<ChartPointDto> points)
+        private void DrawPieChart(Graphics g, Rectangle bounds, List<ChartPointDto> points, bool isDoughnut = false)
         {
             double total = points.Sum(p => Math.Max(0d, (double)p.Value));
             if (total <= 0d) return;
@@ -570,6 +620,20 @@ namespace AutoResync.Controls.Charts
                 });
 
                 startAngle += sweep;
+            }
+
+            if (isDoughnut)
+            {
+                float holeR = radius * 0.56f;
+                using (var holeBrush = new SolidBrush(Theme.Surface))
+                    g.FillEllipse(holeBrush, center.X - holeR, center.Y - holeR, holeR * 2f, holeR * 2f);
+
+                string totalText = FormatCompact(total);
+                string subText = string.IsNullOrWhiteSpace(_data?.PrimarySeriesName) ? "Total" : _data.PrimarySeriesName;
+                Rectangle totalRect = new Rectangle((int)(center.X - holeR), (int)(center.Y - 18), (int)(holeR * 2f), 22);
+                Rectangle subRect = new Rectangle((int)(center.X - holeR), (int)(center.Y + 4), (int)(holeR * 2f), 16);
+                TextRenderer.DrawText(g, totalText, Theme.SectionFont, totalRect, Theme.Navy, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, subText, Theme.CaptionFont, subRect, Theme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
             }
 
             // Clean stacked right-hand legend with colored dots, label, and %

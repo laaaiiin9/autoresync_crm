@@ -175,7 +175,7 @@ namespace AutoResync.Controls.Shared
         {
             if (e.Value is DateTime dt)
             {
-                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToString("MM-dd-yyyy");
+                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToString("MMMM dd, yyyy");
                 e.FormattingApplied = true;
             }
             GridCellFormatting?.Invoke(this, e);

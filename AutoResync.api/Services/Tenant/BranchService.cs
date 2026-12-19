@@ -160,6 +160,13 @@ public sealed class BranchService : IBranchService
         var entity = await _db.Branches.FirstOrDefaultAsync(b => b.Id == id, ct)
             ?? throw new NotFoundException(nameof(Branch), id);
 
+        var activeBranchCount = await _db.Branches.CountAsync(b => !b.IsDeleted && b.IsActive, ct);
+        var limit = await GetPlanLimitAsync(ct);
+        if (limit.MaxBranches <= 1 || activeBranchCount <= 1)
+        {
+            throw new DomainException("Cannot deactivate your only active branch. Every company must keep at least one active branch.");
+        }
+
         entity.IsDeleted = true;
         entity.IsActive = false;
         entity.DeletedAt = DateTime.UtcNow;

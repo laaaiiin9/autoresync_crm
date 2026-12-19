@@ -17,6 +17,7 @@ public sealed class RepairJobDto
     public string ReportedIssue { get; set; } = string.Empty;
     public string? InspectionNotes { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string? LatestRemarks { get; set; }
     public decimal EstimatedCost { get; set; }
     public decimal TotalCost { get; set; }
     public string? AssignedMechanicName { get; set; }

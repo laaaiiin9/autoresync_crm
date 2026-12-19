@@ -12,6 +12,7 @@ public interface IPaymentService
     Task<PaymentDto> RecordPaymentAsync(RecordPaymentRequestDto request, CancellationToken ct = default);
     Task VoidPaymentAsync(int id, string reason, CancellationToken ct = default);
     Task RefundPaymentAsync(int id, string reason, CancellationToken ct = default);
+    Task<PagedResult<SalesHistoryItemDto>> GetSalesHistoryAsync(string? search, int? branchId, int pageNumber, int pageSize, CancellationToken ct = default);
 }
 
 public interface IFeedbackService

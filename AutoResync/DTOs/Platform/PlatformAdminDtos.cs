@@ -47,6 +47,28 @@ namespace AutoResync.DTOs.Platform
         public bool IsDeleted { get; set; }
     }
 
+    public sealed class CreatePlatformUserRequestDto
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string LastName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public string RoleName { get; set; } = "SuperAdmin";
+    }
+
+    public sealed class UpdatePlatformUserRequestDto
+    {
+        public string FirstName { get; set; } = string.Empty;
+        public string LastName { get; set; } = string.Empty;
+        public int Status { get; set; } = 1;
+    }
+
+    public sealed class RecoverOwnerAccountRequestDto
+    {
+        public string NewEmail { get; set; }
+        public string NewPassword { get; set; }
+    }
+
     public sealed class SubscriptionPlanDto
     {
         public int Id { get; set; }
@@ -60,6 +82,24 @@ namespace AutoResync.DTOs.Platform
         public int MaxUsers { get; set; }
         public bool IsActive { get; set; }
         public bool IsDeleted { get; set; }
+
+        public string IncludedFeatures
+        {
+            get
+            {
+                string code = (Code ?? string.Empty).Trim().ToUpperInvariant();
+                string name = (Name ?? string.Empty).Trim();
+                if (code == "STARTER" || name.IndexOf("Starter", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return string.Format("{0} Branch  |  {1} User Accounts  |  Basic Reports Only  |  No Loyalty Management  |  Simple Analytics", MaxBranches, MaxUsers);
+                if (code == "PRO" || name.IndexOf("Professional", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return string.Format("Up to {0} Branches  |  {1} User Accounts  |  Basic Reports Only  |  Loyalty & Retention Management  |  Standard Analytics", MaxBranches, MaxUsers);
+                if (code == "ENTERPRISE" || name.IndexOf("Enterprise", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Unlimited Branches  |  Unlimited Users  |  Full Reports (CSV & PDF Export)  |  Loyalty & Retention Management  |  Full Executive Analytics";
+                return !string.IsNullOrWhiteSpace(Description)
+                    ? Description
+                    : string.Format("Up to {0} Branch(es)  |  {1} User Account(s)", MaxBranches, MaxUsers);
+            }
+        }
     }
 
     public sealed class SubscriptionDto
@@ -75,6 +115,21 @@ namespace AutoResync.DTOs.Platform
         public DateTime EndDate { get; set; }
         public decimal PriceAmount { get; set; }
         public bool IsDeleted { get; set; }
+    }
+
+    public sealed class SubscriptionPaymentHistoryDto
+    {
+        public int Id { get; set; }
+        public int SubscriptionId { get; set; }
+        public string CompanyName { get; set; }
+        public string PlanName { get; set; }
+        public string BillingPeriod { get; set; }
+        public string ReferenceNumber { get; set; }
+        public decimal Amount { get; set; }
+        public string PaymentMethod { get; set; }
+        public string Status { get; set; }
+        public DateTime PaidAt { get; set; }
+        public string Notes { get; set; }
     }
 
     public sealed class TermsVersionDto

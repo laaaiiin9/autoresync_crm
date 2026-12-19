@@ -15,10 +15,28 @@ public sealed class PaymentDto
     public string ReferenceNumber { get; set; } = string.Empty;
     public string? ReceiptNumber { get; set; }
     public decimal Amount { get; set; }
+    public decimal RemainingBalance { get; set; }
     public string PaymentMethod { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public DateTime PaidAt { get; set; }
     public string? Notes { get; set; }
+    public string? VoidOrRefundReason { get; set; }
+    public DateTime? VoidedOrRefundedAt { get; set; }
+}
+
+public sealed class SalesHistoryItemDto
+{
+    public int PaymentId { get; set; }
+    public string ReferenceNumber { get; set; } = string.Empty;
+    public string? ReceiptNumber { get; set; }
+    public string JobNumber { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public string BranchName { get; set; } = string.Empty;
+    public string EventType { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string PaymentMethod { get; set; } = string.Empty;
+    public DateTime EventDate { get; set; }
+    public string? Details { get; set; }
 }
 
 public sealed class RecordPaymentRequestDto

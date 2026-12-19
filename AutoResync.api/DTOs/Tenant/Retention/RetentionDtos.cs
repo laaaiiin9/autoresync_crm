@@ -140,3 +140,14 @@ public sealed class DiscountEligibilityItemDto
     public string Reason { get; set; } = string.Empty;
     public decimal EstimatedDiscountAmount { get; set; }
 }
+
+public sealed class EmailCampaignResultDto
+{
+    public string CampaignName { get; set; } = string.Empty;
+    public int EligibleCount { get; set; }
+    public int SentCount { get; set; }
+    public int SkippedNoEmailCount { get; set; }
+    public int FailedCount { get; set; }
+    public bool SmtpConfigured { get; set; }
+    public string SummaryMessage { get; set; } = string.Empty;
+}

@@ -29,7 +29,7 @@ public sealed class KpiService : IKpiService
         var prevStart = start - duration;
         var prevEnd = start;
 
-        var paymentsQuery = _db.Payments.AsNoTracking().Where(p => p.Status == PaymentStatus.Completed);
+        var paymentsQuery = _db.Payments.AsNoTracking().Where(p => p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial);
         var jobsQuery = _db.RepairJobs.AsNoTracking();
         var customersQuery = _db.Customers.AsNoTracking();
 

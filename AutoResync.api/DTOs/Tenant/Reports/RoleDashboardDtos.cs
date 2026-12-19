@@ -6,6 +6,10 @@ public sealed class DashboardKpiCardDto
     public string Value { get; set; } = string.Empty;
     public string Subtitle { get; set; } = string.Empty;
     public string Accent { get; set; } = "Primary"; // Primary, Success, Warning, Danger
+    public string WhatItRepresents { get; set; } = string.Empty;
+    public string CurrentAnalysis { get; set; } = string.Empty;
+    public IReadOnlyList<string> Observations { get; set; } = Array.Empty<string>();
+    public IReadOnlyList<BiRecommendedActionDto> Recommendations { get; set; } = Array.Empty<BiRecommendedActionDto>();
 }
 
 public sealed class DashboardChartItemDto

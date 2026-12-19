@@ -33,6 +33,7 @@ namespace AutoResync.DTOs.Platform
         public string Status { get; set; }
         public bool IsDatabaseProvisioned { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
 
     public sealed class RegisterTenantRequestDto

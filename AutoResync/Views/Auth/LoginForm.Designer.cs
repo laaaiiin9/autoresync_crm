@@ -64,7 +64,7 @@ namespace AutoResync.Views.Auth
             this.pnlCard.Location = new System.Drawing.Point(56, 36);
             this.pnlCard.Name = "pnlCard";
             this.pnlCard.Padding = new System.Windows.Forms.Padding(32, 28, 32, 28);
-            this.pnlCard.Size = new System.Drawing.Size(440, 490);
+            this.pnlCard.Size = new System.Drawing.Size(430, 446);
             this.pnlCard.TabIndex = 0;
             this.pnlCard.Paint += new System.Windows.Forms.PaintEventHandler(this.pnlCard_Paint);
             //
@@ -87,7 +87,7 @@ namespace AutoResync.Views.Auth
             this.tlpCard.Controls.Add(this.btnSignIn, 0, 11);
             this.tlpCard.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tlpCard.Name = "tlpCard";
-            this.tlpCard.RowCount = 12;
+            this.tlpCard.RowCount = 13;
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
@@ -99,7 +99,8 @@ namespace AutoResync.Views.Auth
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
             this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
-            this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 60F));
+            this.tlpCard.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 100F));
             this.tlpCard.TabIndex = 0;
             //
             // lblBrand
@@ -152,7 +153,7 @@ namespace AutoResync.Views.Auth
             this.txtEmail.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
             this.txtEmail.Dock = System.Windows.Forms.DockStyle.Fill;
             this.txtEmail.Font = new System.Drawing.Font("Segoe UI", 10F);
-            this.txtEmail.Margin = new System.Windows.Forms.Padding(0, 0, 18, 2);
+            this.txtEmail.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.txtEmail.Name = "txtEmail";
             this.txtEmail.TabIndex = 4;
             this.txtEmail.TextChanged += new System.EventHandler(this.txtEmail_TextChanged);
@@ -187,7 +188,7 @@ namespace AutoResync.Views.Auth
             this.tlpPasswordRow.Controls.Add(this.txtPassword, 0, 0);
             this.tlpPasswordRow.Controls.Add(this.btnTogglePassword, 1, 0);
             this.tlpPasswordRow.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.tlpPasswordRow.Margin = new System.Windows.Forms.Padding(0, 0, 18, 2);
+            this.tlpPasswordRow.Margin = new System.Windows.Forms.Padding(0, 0, 0, 4);
             this.tlpPasswordRow.Name = "tlpPasswordRow";
             this.tlpPasswordRow.RowCount = 1;
             this.tlpPasswordRow.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
@@ -251,7 +252,7 @@ namespace AutoResync.Views.Auth
             this.tlpOptionsRow.Controls.Add(this.chkRememberMe, 0, 0);
             this.tlpOptionsRow.Controls.Add(this.lnkForgotPassword, 1, 0);
             this.tlpOptionsRow.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.tlpOptionsRow.Margin = new System.Windows.Forms.Padding(0, 6, 18, 16);
+            this.tlpOptionsRow.Margin = new System.Windows.Forms.Padding(0, 8, 0, 18);
             this.tlpOptionsRow.Name = "tlpOptionsRow";
             this.tlpOptionsRow.RowCount = 1;
             this.tlpOptionsRow.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize));
@@ -284,17 +285,18 @@ namespace AutoResync.Views.Auth
             // btnSignIn
             //
             this.btnSignIn.AccessibleName = "Sign In";
-            this.btnSignIn.BackColor = System.Drawing.Color.FromArgb(59, 116, 135);
+            this.btnSignIn.Anchor = System.Windows.Forms.AnchorStyles.None;
+            this.btnSignIn.BackColor = System.Drawing.Color.FromArgb(45, 79, 102);
             this.btnSignIn.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.btnSignIn.Dock = System.Windows.Forms.DockStyle.Fill;
             this.btnSignIn.FlatAppearance.BorderSize = 0;
-            this.btnSignIn.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(45, 79, 102);
+            this.btnSignIn.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(35, 64, 84);
             this.btnSignIn.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnSignIn.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
+            this.btnSignIn.Font = new System.Drawing.Font("Segoe UI Semibold", 10F, System.Drawing.FontStyle.Bold);
             this.btnSignIn.ForeColor = System.Drawing.Color.White;
-            this.btnSignIn.Height = 44;
-            this.btnSignIn.Margin = new System.Windows.Forms.Padding(0, 4, 18, 0);
+            this.btnSignIn.Height = 40;
+            this.btnSignIn.Margin = new System.Windows.Forms.Padding(0, 6, 0, 4);
             this.btnSignIn.Name = "btnSignIn";
+            this.btnSignIn.Size = new System.Drawing.Size(220, 40);
             this.btnSignIn.TabIndex = 11;
             this.btnSignIn.Text = "Sign In";
             this.btnSignIn.UseVisualStyleBackColor = false;

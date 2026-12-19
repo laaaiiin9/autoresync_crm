@@ -1,4 +1,4 @@
-﻿namespace AutoResync.Views.Auth
+namespace AutoResync.Views.Auth
 {
     partial class MainForm
     {
@@ -85,11 +85,11 @@
             //
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
             this.BackColor = System.Drawing.Color.FromArgb(245, 247, 250);
-            this.ClientSize = new System.Drawing.Size(1264, 741);
+            this.ClientSize = new System.Drawing.Size(1320, 780);
             this.Controls.Add(this.pnlMainArea);
             this.Controls.Add(this.sidebarControl);
             this.Font = new System.Drawing.Font("Segoe UI", 9.5F);
-            this.MinimumSize = new System.Drawing.Size(1024, 680);
+            this.MinimumSize = new System.Drawing.Size(1200, 720);
             this.Name = "MainForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "AutoResync";

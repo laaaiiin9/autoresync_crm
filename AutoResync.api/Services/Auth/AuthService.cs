@@ -244,7 +244,11 @@ public sealed class AuthService : IAuthService
             .Select(rp => rp.Permission.Code)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var branchIds = user.UserBranches.Select(ub => ub.BranchId).Distinct().ToList();
+        var (planCode, planName) = await ApplySubscriptionPlanRestrictionsAsync(directoryEntry.TenantId.Value, permissions, cancellationToken);
+        var isOwner = roles.Any(r => string.Equals(r, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase));
+        var branchIds = isOwner
+            ? new List<int>()
+            : user.UserBranches.Select(ub => ub.BranchId).Distinct().ToList();
         var fullName = $"{user.FirstName} {user.LastName}".Trim();
 
         var tokens = _tokenService.GenerateTokens(new TokenPayload(
@@ -303,10 +307,12 @@ public sealed class AuthService : IAuthService
             Email = user.Email,
             TenantId = directoryEntry.TenantId.Value,
             CompanyName = directoryEntry.Tenant.CompanyName,
+            PlanCode = planCode,
+            PlanName = planName,
             Roles = roles,
             Permissions = permissions,
             AuthorizedBranchIds = branchIds,
-            AuthorizedNavigationModules = BuildNavigationModules(AccountScope.Tenant, permissions),
+            AuthorizedNavigationModules = BuildNavigationModules(AccountScope.Tenant, permissions, roles),
             RequiresTermsAcceptance = pendingTerms != null,
             PendingTerms = pendingTerms
         };
@@ -407,8 +413,13 @@ public sealed class AuthService : IAuthService
             .Select(rp => rp.Permission.Code)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var branchIds = user.UserBranches.Select(ub => ub.BranchId).Distinct().ToList();
+        var isOwnerRefresh = roles.Any(r => string.Equals(r, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase));
+        var branchIds = isOwnerRefresh
+            ? new List<int>()
+            : user.UserBranches.Select(ub => ub.BranchId).Distinct().ToList();
         var fullName = $"{user.FirstName} {user.LastName}".Trim();
+
+        var (refreshPlanCode, refreshPlanName) = await ApplySubscriptionPlanRestrictionsAsync(tenantId, permissions, cancellationToken);
 
         var newTokens = _tokenService.GenerateTokens(new TokenPayload(
             UserId: user.Id,
@@ -451,10 +462,12 @@ public sealed class AuthService : IAuthService
             Email = user.Email,
             TenantId = tenantId,
             CompanyName = companyName,
+            PlanCode = refreshPlanCode,
+            PlanName = refreshPlanName,
             Roles = roles,
             Permissions = permissions,
             AuthorizedBranchIds = branchIds,
-            AuthorizedNavigationModules = BuildNavigationModules(AccountScope.Tenant, permissions)
+            AuthorizedNavigationModules = BuildNavigationModules(AccountScope.Tenant, permissions, roles)
         };
     }
 
@@ -481,6 +494,29 @@ public sealed class AuthService : IAuthService
             existingToken.RevokedAt = DateTime.UtcNow;
             await tenantDb.SaveChangesAsync(cancellationToken);
         }
+    }
+
+    private async Task<(string PlanCode, string PlanName)> ApplySubscriptionPlanRestrictionsAsync(int tenantId, List<string> permissions, CancellationToken ct)
+    {
+        var latestSub = await _platformDbContext.Subscriptions
+            .Include(s => s.SubscriptionPlan)
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId && !s.IsDeleted)
+            .OrderByDescending(s => s.EndDate)
+            .ThenByDescending(s => s.Id)
+            .FirstOrDefaultAsync(ct);
+
+        var planCode = latestSub?.SubscriptionPlan?.Code?.Trim().ToUpperInvariant() ?? "STARTER";
+        var planName = latestSub?.SubscriptionPlan?.Name?.Trim() ?? "Starter";
+        var isStarter = planCode == "STARTER" || planName.Contains("Starter", StringComparison.OrdinalIgnoreCase);
+
+        // Starter plan: 1 branch, 3 users, Basic Reports only, Simple Analytics, and No Loyalty/Retention Management
+        if (isStarter)
+        {
+            permissions.RemoveAll(p => string.Equals(p, Permissions.LoyaltyManage, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return (planCode, planName);
     }
 
     private static TenantDbContext CreateTenantDbContext(string connectionString)
@@ -514,10 +550,11 @@ public sealed class AuthService : IAuthService
         await _platformDbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private static IReadOnlyList<string> BuildNavigationModules(AccountScope scope, IReadOnlyList<string> permissions)
+    private static IReadOnlyList<string> BuildNavigationModules(AccountScope scope, IReadOnlyList<string> permissions, IReadOnlyList<string>? roles = null)
     {
         var modules = new List<string>();
         var permSet = new HashSet<string>(permissions, StringComparer.OrdinalIgnoreCase);
+        var roleSet = new HashSet<string>(roles ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
 
         if (scope == AccountScope.Platform)
         {
@@ -552,6 +589,10 @@ public sealed class AuthService : IAuthService
         if (permSet.Contains(Permissions.LoyaltyManage)) modules.Add("Loyalty");
         if (permSet.Contains(Permissions.NotificationsView)) modules.Add("Notifications");
         if (permSet.Contains(Permissions.ReportsView)) modules.Add("Reports");
+        if (roleSet.Contains(SystemRoles.Owner) || roleSet.Contains(SystemRoles.Manager))
+            modules.Add("TenantAuditLogs");
+        if (roleSet.Contains(SystemRoles.Owner))
+            modules.Add("MySubscription");
         return modules;
     }
 }

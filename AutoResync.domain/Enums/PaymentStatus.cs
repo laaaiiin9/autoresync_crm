@@ -6,5 +6,6 @@ public enum PaymentStatus
     Completed = 2,
     PartiallyRefunded = 3,
     Refunded = 4,
-    Voided = 5
+    Voided = 5,
+    Partial = 6
 }

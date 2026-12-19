@@ -43,6 +43,11 @@ public sealed class EmployeeService : IEmployeeService
             .AnyAsync(ur => ur.UserId == _tenantContext.UserId.Value && ur.Role.Name == SystemRoles.Owner, ct);
     }
 
+    private static bool IsAssignableEmployeeRole(string? roleName) =>
+        string.Equals(roleName, SystemRoles.Manager, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(roleName, SystemRoles.Receptionist, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(roleName, SystemRoles.Mechanic, StringComparison.OrdinalIgnoreCase);
+
     private static bool IsOwnerEmployee(Employee entity)
     {
         if (string.Equals(entity.Position, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase))
@@ -105,9 +110,31 @@ public sealed class EmployeeService : IEmployeeService
             : (!string.IsNullOrWhiteSpace(request.Position) ? request.Position.Trim() : SystemRoles.Mechanic);
 
         var isCallerOwner = await IsCallerOwnerAsync(ct);
-        if (!isCallerOwner && string.Equals(roleName, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase))
+        if (!IsAssignableEmployeeRole(roleName))
         {
-            throw new ForbiddenException("Only the Owner can create an Owner account.");
+            throw new DomainException("Employees can only be assigned the Manager, Receptionist, or Mechanic role.");
+        }
+
+        // Enforce Subscription Plan MaxUsers limit (Starter: 5, Professional: 15, Enterprise: Unlimited)
+        if (_tenantContext.TenantId.HasValue)
+        {
+            var latestSub = await _platformDb.Subscriptions
+                .Include(s => s.SubscriptionPlan)
+                .AsNoTracking()
+                .Where(s => s.TenantId == _tenantContext.TenantId.Value && !s.IsDeleted)
+                .OrderByDescending(s => s.EndDate)
+                .ThenByDescending(s => s.Id)
+                .FirstOrDefaultAsync(ct);
+
+            var maxUsers = latestSub?.SubscriptionPlan?.MaxUsers > 0 ? latestSub.SubscriptionPlan.MaxUsers : 5;
+            var planName = latestSub?.SubscriptionPlan?.Name ?? "Starter";
+            var currentActiveUsers = await _db.Users.AsNoTracking().CountAsync(u => !u.IsDeleted && u.Status == AccountStatus.Active, ct);
+
+            if (currentActiveUsers >= maxUsers)
+            {
+                throw new DomainException(
+                    $"User account limit reached ({currentActiveUsers}/{maxUsers}) for your {planName} plan. Please upgrade your subscription plan to add more user accounts.");
+            }
         }
 
         // Only the Owner can freely assign branches; non-Owners are locked to their own authorized branch
@@ -236,9 +263,11 @@ public sealed class EmployeeService : IEmployeeService
             ? request.RoleName.Trim()
             : (!string.IsNullOrWhiteSpace(request.Position) ? request.Position.Trim() : entity.Position);
 
-        if (!isCallerOwner && string.Equals(roleName, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase))
+        // Existing Owner accounts may keep their Owner role; nobody can be promoted to Owner from Employees
+        bool keepsExistingOwnerRole = IsOwnerEmployee(entity) && string.Equals(roleName, SystemRoles.Owner, StringComparison.OrdinalIgnoreCase);
+        if (!keepsExistingOwnerRole && !IsAssignableEmployeeRole(roleName))
         {
-            throw new ForbiddenException("Only the Owner can assign the Owner role.");
+            throw new DomainException("Employees can only be assigned the Manager, Receptionist, or Mechanic role.");
         }
 
         // Only Owner can reassign branches

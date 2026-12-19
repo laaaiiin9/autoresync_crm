@@ -47,11 +47,11 @@ public sealed class ReportService : IReportService
         var rows = await q.OrderByDescending(p => p.PaidAt).Select(p => new DetailedReportRowDto
         {
             Col1 = p.ReferenceNumber,
-            Col2 = p.PaidAt.ToString("yyyy-MM-dd"),
+            Col2 = p.PaidAt.ToString("MMMM dd, yyyy"),
             Col3 = (p.Customer.FirstName + " " + p.Customer.LastName).Trim(),
             Col4 = $"{p.PaymentMethod} ({p.Status})",
             Col5 = p.Branch.Name,
-            NumericValue = p.Status == PaymentStatus.Completed ? p.Amount : 0m
+            NumericValue = (p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial) ? p.Amount : 0m
         }).ToListAsync(ct);
 
         var total = rows.Sum(r => r.NumericValue);
@@ -80,7 +80,7 @@ public sealed class ReportService : IReportService
         var rows = new List<DetailedReportRowDto>();
         foreach (var j in jobs)
         {
-            var paid = j.Payments.Where(p => p.Status == PaymentStatus.Completed).Sum(p => p.Amount);
+            var paid = j.Payments.Where(p => p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial).Sum(p => p.Amount);
             var balance = j.TotalCost - paid;
             if (balance > 0)
             {

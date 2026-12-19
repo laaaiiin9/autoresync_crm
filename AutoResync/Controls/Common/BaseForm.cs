@@ -27,6 +27,19 @@ namespace AutoResync.Controls.Common
             ForeColor = Theme.TextPrimary;
             Font = Theme.BodyFont;
 
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
+            {
+                try
+                {
+                    var exeIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    if (exeIcon != null) Icon = exeIcon;
+                }
+                catch
+                {
+                    // Ignore in design-time or restricted environments
+                }
+            }
+
             _errorProvider = new ErrorProvider
             {
                 BlinkStyle = ErrorBlinkStyle.NeverBlink

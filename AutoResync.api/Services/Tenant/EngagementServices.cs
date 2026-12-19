@@ -171,56 +171,70 @@ public sealed class LoyaltyService : ILoyaltyService
         string? search,
         CancellationToken ct = default)
     {
-        var q = _db.CustomerLoyaltyAccounts
-            .Include(a => a.Customer)
+        var customersQuery = _db.Customers.AsNoTracking().Where(c => !c.IsDeleted && c.IsActive);
+        if (_tenantContext.AuthorizedBranchIds.Count > 0)
+            customersQuery = customersQuery.Where(c => _tenantContext.AuthorizedBranchIds.Contains(c.BranchId));
+
+        var customers = await customersQuery.OrderBy(c => c.FirstName).ThenBy(c => c.LastName).ToListAsync(ct);
+        var customerIds = customers.Select(c => c.Id).ToList();
+
+        var accountsQuery = _db.CustomerLoyaltyAccounts
             .Include(a => a.LoyaltyProgram)
             .AsNoTracking()
-            .AsQueryable();
+            .Where(a => customerIds.Contains(a.CustomerId));
 
-        if (_tenantContext.AuthorizedBranchIds.Count > 0)
-            q = q.Where(a => _tenantContext.AuthorizedBranchIds.Contains(a.Customer.BranchId));
         if (loyaltyProgramId.HasValue)
-            q = q.Where(a => a.LoyaltyProgramId == loyaltyProgramId.Value);
+            accountsQuery = accountsQuery.Where(a => a.LoyaltyProgramId == loyaltyProgramId.Value);
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim().ToLower();
-            q = q.Where(a =>
-                a.Customer.FirstName.ToLower().Contains(term) ||
-                a.Customer.LastName.ToLower().Contains(term) ||
-                a.Customer.CustomerCode.ToLower().Contains(term) ||
-                a.LoyaltyProgram.Name.ToLower().Contains(term));
-        }
+        var accountsByCustomer = (await accountsQuery.ToListAsync(ct))
+            .GroupBy(a => a.CustomerId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.PointsBalance).First());
 
-        var rows = await q
-            .OrderByDescending(a => a.PointsBalance)
-            .Select(a => new CustomerLoyaltyBalanceDto
-            {
-                CustomerId = a.CustomerId,
-                CustomerCode = a.Customer.CustomerCode,
-                CustomerName = (a.Customer.FirstName + " " + a.Customer.LastName).Trim(),
-                LoyaltyProgramId = a.LoyaltyProgramId,
-                ProgramName = a.LoyaltyProgram.Name,
-                PointsBalance = a.PointsBalance,
-                LifetimePointsEarned = a.LifetimePointsEarned,
-                LifetimePointsRedeemed = a.LifetimePointsRedeemed,
-                LastActivityAt = a.UpdatedAt ?? a.CreatedAt
-            })
-            .ToListAsync(ct);
-
-        var customerIds = rows.Select(r => r.CustomerId).Distinct().ToList();
         var visitsLookup = await _db.RepairJobs.AsNoTracking()
             .Where(j => customerIds.Contains(j.CustomerId) && j.Status != RepairJobStatus.Cancelled)
             .GroupBy(j => j.CustomerId)
             .Select(g => new { CustomerId = g.Key, Visits = g.Count() })
             .ToDictionaryAsync(x => x.CustomerId, x => x.Visits, ct);
 
-        foreach (var row in rows)
+        var rows = new List<CustomerLoyaltyBalanceDto>();
+        foreach (var c in customers)
         {
-            row.TotalVisits = visitsLookup.TryGetValue(row.CustomerId, out var v) ? v : 0;
+            accountsByCustomer.TryGetValue(c.Id, out var acc);
+            if (loyaltyProgramId.HasValue && acc == null) continue;
+
+            var fullName = (c.FirstName + " " + c.LastName).Trim();
+            var programName = acc?.LoyaltyProgram?.Name ?? "Not Enrolled";
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                bool match =
+                    fullName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (c.CustomerCode != null && c.CustomerCode.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    programName.Contains(term, StringComparison.OrdinalIgnoreCase);
+                if (!match) continue;
+            }
+
+            rows.Add(new CustomerLoyaltyBalanceDto
+            {
+                CustomerId = c.Id,
+                CustomerCode = c.CustomerCode ?? string.Empty,
+                CustomerName = fullName,
+                LoyaltyProgramId = acc?.LoyaltyProgramId ?? 0,
+                ProgramName = programName,
+                PointsBalance = acc?.PointsBalance ?? 0,
+                LifetimePointsEarned = acc?.LifetimePointsEarned ?? 0,
+                LifetimePointsRedeemed = acc?.LifetimePointsRedeemed ?? 0,
+                LastActivityAt = acc != null ? (acc.UpdatedAt ?? acc.CreatedAt) : c.CreatedAt,
+                TotalVisits = visitsLookup.TryGetValue(c.Id, out var v) ? v : 0
+            });
         }
 
-        return rows;
+        return rows
+            .OrderByDescending(r => r.PointsBalance)
+            .ThenByDescending(r => r.TotalVisits)
+            .ThenBy(r => r.CustomerName)
+            .ToList();
     }
 
     private async Task<bool> IsCallerOwnerAsync(CancellationToken ct)

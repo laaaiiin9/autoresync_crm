@@ -12,6 +12,7 @@
     <NoWarn>$(NoWarn);CA1416;WFO1000</NoWarn>
     <RootNamespace>AutoResync</RootNamespace>
     <AssemblyName>AutoResync</AssemblyName>
+    <ApplicationIcon>AutoResync.ico</ApplicationIcon>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
@@ -23,6 +24,7 @@
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <PackageReference Include="WinForms.DataVisualization" Version="1.10.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
@@ -79,84 +81,90 @@
     </Compile>
 
     <!-- Platform Views -->
-    <Compile Update="Views\Platform\AuditLogs\AuditLogsPage.cs">
+    <Compile Update="Views\Platform\ViewAuditLogs\AuditLogsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\AuditLogs\PlatformSettingsPage.cs">
+    <Compile Update="Views\Platform\ConfigureSystemSettings\PlatformSettingsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Views\Platform\Dashboard\PlatformDashboardPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\PlatformUsers\PlatformUserEditForm.cs">
+    <Compile Update="Views\Platform\ManagePlatformUsers\PlatformUserEditForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Views\Platform\PlatformUsers\PlatformUserListView.cs">
+    <Compile Update="Views\Platform\ManagePlatformUsers\PlatformUserListView.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Subscriptions\SubscriptionPlansPage.cs">
+    <Compile Update="Views\Platform\ManageClientSubscription\SubscriptionPlansPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Subscriptions\SubscriptionsPage.cs">
+    <Compile Update="Views\Platform\ManageClientSubscription\SubscriptionsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Tenants\EditTenantForm.cs">
+    <Compile Update="Views\Platform\ManageTenants\EditTenantForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Tenants\RecoverOwnerForm.cs">
+    <Compile Update="Views\Platform\ManageTenants\RecoverOwnerForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Tenants\RegisterTenantForm.cs">
+    <Compile Update="Views\Platform\ManageTenants\RegisterTenantForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Tenants\TenantListView.cs">
+    <Compile Update="Views\Platform\ManageTenants\TenantListView.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Platform\Terms\TermsPage.cs">
+    <Compile Update="Views\Platform\ManageTermsAndCondition\TermsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
 
     <!-- Tenant Views -->
-    <Compile Update="Views\Tenant\Branches\BranchesPage.cs">
+    <Compile Update="Views\Tenant\ManageBranches\BranchesPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Customers\CustomersPage.cs">
+    <Compile Update="Views\Tenant\RecordCustomer\CustomersPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Views\Tenant\Dashboard\TenantDashboardPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Employees\EmployeesPage.cs">
+    <Compile Update="Views\Tenant\ManageEmployees\EmployeesPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Equipment\EquipmentPage.cs">
+    <Compile Update="Views\Tenant\ManageEquipments\EquipmentPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Feedback\FeedbackPage.cs">
+    <Compile Update="Views\Tenant\ManageFeedback\FeedbackPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Inquiries\InquiriesPage.cs">
+    <Compile Update="Views\Tenant\ManageCustomerInquiries\InquiriesPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Loyalty\LoyaltyPage.cs">
+    <Compile Update="Views\Tenant\ManageCustomerRetention\LoyaltyPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Loyalty\RetentionPage.cs">
+    <Compile Update="Views\Tenant\ManageCustomerRetention\RetentionPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Payments\PaymentsPage.cs">
+    <Compile Update="Views\Tenant\RecordPayment\PaymentsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\RepairJobs\AssignMechanicModal.cs">
+    <Compile Update="Views\Tenant\AssignMechanicToRepairJob\AssignMechanicModal.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\RepairJobs\RepairJobsPage.cs">
+    <Compile Update="Views\Tenant\AssignMechanicToRepairJob\RepairJobsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Reports\ReportsPage.cs">
+    <Compile Update="Views\Tenant\GenerateReports\ReportsPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Views\Tenant\Vehicles\VehiclesPage.cs">
+    <Compile Update="Views\Tenant\AuditLogs\TenantAuditLogsPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\ViewSubscription\MySubscriptionPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="Views\Tenant\RecordVehicle\VehiclesPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
   </ItemGroup>

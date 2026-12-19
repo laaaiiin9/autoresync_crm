@@ -108,7 +108,7 @@ namespace AutoResync.DTOs.Tenant
             get
             {
                 if (FollowUpCount == 0 && !FollowUpDate.HasValue) return "None";
-                string next = FollowUpDate.HasValue ? "Next: " + FollowUpDate.Value.ToString("yyyy-MM-dd") : "Logged";
+                string next = FollowUpDate.HasValue ? "Next: " + FollowUpDate.Value.ToString("MMMM dd, yyyy") : "Logged";
                 return string.Format("{0} ({1}x)", next, FollowUpCount);
             }
         }
@@ -128,6 +128,8 @@ namespace AutoResync.DTOs.Tenant
         public string ReportedIssue { get; set; }
         public string InspectionNotes { get; set; }
         public string Status { get; set; }
+        public string LatestRemarks { get; set; }
+        public string RemarksDisplay { get { return string.IsNullOrWhiteSpace(LatestRemarks) ? "-" : LatestRemarks; } }
         public decimal EstimatedCost { get; set; }
         public decimal TotalCost { get; set; }
         public string AssignedMechanicName { get; set; }
@@ -179,6 +181,8 @@ namespace AutoResync.DTOs.Tenant
         public string Purpose { get; set; }
         public string ReviewRemarks { get; set; }
         public DateTime RequestedAt { get; set; }
+        public DateTime? ReturnedAt { get; set; }
+        public string ReturnedAtDisplay { get { return ReturnedAt.HasValue ? ReturnedAt.Value.ToString("MMMM dd, yyyy") : "-"; } }
         public int TotalItems { get; set; }
         public bool IsDeleted { get; set; }
     }
@@ -192,9 +196,77 @@ namespace AutoResync.DTOs.Tenant
         public string ReferenceNumber { get; set; }
         public string ReceiptNumber { get; set; }
         public decimal Amount { get; set; }
+        public decimal RemainingBalance { get; set; }
         public string PaymentMethod { get; set; }
         public string Status { get; set; }
         public DateTime PaidAt { get; set; }
+    }
+
+    public sealed class SalesHistoryItemDto
+    {
+        public int PaymentId { get; set; }
+        public string ReferenceNumber { get; set; }
+        public string ReceiptNumber { get; set; }
+        public string JobNumber { get; set; }
+        public string CustomerName { get; set; }
+        public string BranchName { get; set; }
+        public string EventType { get; set; }
+        public decimal Amount { get; set; }
+        public string PaymentMethod { get; set; }
+        public DateTime EventDate { get; set; }
+        public string Details { get; set; }
+    }
+
+    public sealed class TenantAuditLogItemDto
+    {
+        public int Id { get; set; }
+        public int? BranchId { get; set; }
+        public string ActorEmail { get; set; }
+        public string Action { get; set; }
+        public string EntityName { get; set; }
+        public string EntityId { get; set; }
+        public string Details { get; set; }
+        public DateTime OccurredAt { get; set; }
+    }
+
+    public sealed class TenantSubscriptionPaymentItemDto
+    {
+        public string ReferenceNumber { get; set; }
+        public decimal Amount { get; set; }
+        public string PaymentMethod { get; set; }
+        public string Status { get; set; }
+        public DateTime PaidAt { get; set; }
+    }
+
+    public sealed class TenantSubscriptionInfoDto
+    {
+        public string CompanyName { get; set; }
+        public string PlanName { get; set; }
+        public string PlanCode { get; set; }
+        public string PlanDescription { get; set; }
+        public string BillingPeriod { get; set; }
+        public string Status { get; set; }
+        public decimal PriceAmount { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime EndDate { get; set; }
+        public int DaysRemaining { get; set; }
+        public int ActiveBranches { get; set; }
+        public int MaxBranches { get; set; }
+        public int ActiveUsers { get; set; }
+        public int MaxUsers { get; set; }
+        public List<string> IncludedFeatures { get; set; }
+        public List<TenantSubscriptionPaymentItemDto> RecentPayments { get; set; }
+    }
+
+    public sealed class EmailCampaignResultDto
+    {
+        public string CampaignName { get; set; }
+        public int EligibleCount { get; set; }
+        public int SentCount { get; set; }
+        public int SkippedNoEmailCount { get; set; }
+        public int FailedCount { get; set; }
+        public bool SmtpConfigured { get; set; }
+        public string SummaryMessage { get; set; }
     }
 
     public sealed class FeedbackDto

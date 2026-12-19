@@ -70,3 +70,18 @@ public sealed class ChangeSubscriptionPlanRequestDto
     public bool AutoRenew { get; set; } = true;
     [MaxLength(1000)] public string? Notes { get; set; }
 }
+
+public sealed class SubscriptionPaymentHistoryDto
+{
+    public int Id { get; set; }
+    public int SubscriptionId { get; set; }
+    public string CompanyName { get; set; } = string.Empty;
+    public string PlanName { get; set; } = string.Empty;
+    public string BillingPeriod { get; set; } = string.Empty;
+    public string ReferenceNumber { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string PaymentMethod { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public DateTime PaidAt { get; set; }
+    public string? Notes { get; set; }
+}

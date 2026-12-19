@@ -28,7 +28,19 @@ public sealed class SaveEquipmentRequestDto
     [MaxLength(100)] public string? SerialNumber { get; set; }
     [Required, MaxLength(50)] public string Condition { get; set; } = "Good";
     public EquipmentStatus Status { get; set; } = EquipmentStatus.Available;
-    [Range(1, 10000)] public int TotalQuantity { get; set; } = 1;
+    [Range(0, 10000)] public int TotalQuantity { get; set; } = 0;
+}
+
+public sealed class AddEquipmentStockRequestDto
+{
+    [Range(1, 10000)] public int QuantityToAdd { get; set; } = 1;
+}
+
+public sealed class DeductEquipmentStockRequestDto
+{
+    [Range(1, 10000)] public int QuantityToDeduct { get; set; } = 1;
+    [Required, MaxLength(50)] public string ReasonType { get; set; } = "Damaged / Broken";
+    [Required, MaxLength(500)] public string Reason { get; set; } = string.Empty;
 }
 
 public sealed class EquipmentQueryDto
@@ -53,6 +65,7 @@ public sealed class EquipmentRequestDto
     public string? Purpose { get; set; }
     public string? ReviewRemarks { get; set; }
     public DateTime RequestedAt { get; set; }
+    public DateTime? ReturnedAt { get; set; }
     public int TotalItems { get; set; }
     public bool IsDeleted { get; set; }
 }

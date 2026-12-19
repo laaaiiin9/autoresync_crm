@@ -14,6 +14,8 @@ public interface IRetentionService
     Task RestoreDiscountAsync(int id, CancellationToken ct = default);
     Task<JobDiscountEligibilityResponseDto> GetEligibleDiscountsForJobAsync(int repairJobId, CancellationToken ct = default);
     Task<ApplyDiscountResponseDto> ApplyDiscountToRepairJobAsync(int discountId, ApplyDiscountRequestDto request, CancellationToken ct = default);
+    Task<EmailCampaignResultDto> NotifyEligibleCustomersForDiscountAsync(int discountId, CancellationToken ct = default);
+    Task<EmailCampaignResultDto> SendWinBackEmailsAsync(CancellationToken ct = default);
     Task<RetentionBiSnapshotDto> GetBiSnapshotAsync(CancellationToken ct = default);
 
     Task<PagedResult<RetentionStrategyDocDto>> GetDocsAsync(string? search, string? strategyType, string? status, bool includeArchived, int pageNumber, int pageSize, CancellationToken ct = default);

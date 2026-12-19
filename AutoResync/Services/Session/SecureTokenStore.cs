@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AutoResync.DTOs.Auth;
 
 namespace AutoResync.Services.Session
 {
@@ -12,6 +16,14 @@ namespace AutoResync.Services.Session
         public string AccessToken { get; set; }
         public string RefreshToken { get; set; }
         public DateTime SavedAtUtc { get; set; }
+    }
+
+    public sealed class OfflineUserProfile
+    {
+        public string Email { get; set; }
+        public string PasswordHash { get; set; }
+        public AuthResponseDto Session { get; set; }
+        public DateTime CachedAtUtc { get; set; }
     }
 
     /// <summary>
@@ -26,7 +38,92 @@ namespace AutoResync.Services.Session
             "AutoResync",
             "session.dat");
 
+        private static readonly string OfflineProfilesPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AutoResync",
+            "offline_profiles.dat");
+
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("AutoResync.Desktop.DPAPI.v1");
+
+        private static string HashOfflineCredential(string email, string password)
+        {
+            string normalized = ((email ?? string.Empty).Trim().ToLowerInvariant()) + "|" + (password ?? string.Empty);
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
+                return Convert.ToBase64String(hash);
+            }
+        }
+
+        public static void SaveOfflineProfile(AuthResponseDto session, string password)
+        {
+            if (session == null || string.IsNullOrWhiteSpace(session.Email)) return;
+            string hash = HashOfflineCredential(session.Email, password);
+            if (AutoResync.Services.Sync.LocalSqlOfflineStore.SaveOfflineSession(session, hash))
+            {
+                return;
+            }
+            try
+            {
+                string dir = Path.GetDirectoryName(OfflineProfilesPath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+                List<OfflineUserProfile> profiles = LoadOfflineProfiles();
+                profiles.RemoveAll(p => string.Equals(p.Email, session.Email, StringComparison.OrdinalIgnoreCase));
+                profiles.Add(new OfflineUserProfile
+                {
+                    Email = session.Email.Trim(),
+                    PasswordHash = hash,
+                    Session = session,
+                    CachedAtUtc = DateTime.UtcNow
+                });
+
+                byte[] plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(profiles));
+                File.WriteAllBytes(OfflineProfilesPath, ProtectCurrentUser(plain));
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+
+        public static AuthResponseDto TryOfflineLogin(string email, string password)
+        {
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password)) return null;
+            string expectedHash = HashOfflineCredential(email, password);
+            AuthResponseDto sqlMatch = AutoResync.Services.Sync.LocalSqlOfflineStore.TryOfflineLogin(email, expectedHash);
+            if (sqlMatch != null) return sqlMatch;
+
+            try
+            {
+                List<OfflineUserProfile> profiles = LoadOfflineProfiles();
+                OfflineUserProfile match = profiles.FirstOrDefault(p =>
+                    string.Equals(p.Email, email.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(p.PasswordHash, expectedHash, StringComparison.Ordinal));
+                return match != null ? match.Session : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static List<OfflineUserProfile> LoadOfflineProfiles()
+        {
+            try
+            {
+                if (!File.Exists(OfflineProfilesPath)) return new List<OfflineUserProfile>();
+                byte[] cipher = File.ReadAllBytes(OfflineProfilesPath);
+                if (cipher == null || cipher.Length == 0) return new List<OfflineUserProfile>();
+                byte[] plain = UnprotectCurrentUser(cipher);
+                return JsonSerializer.Deserialize<List<OfflineUserProfile>>(Encoding.UTF8.GetString(plain))
+                    ?? new List<OfflineUserProfile>();
+            }
+            catch
+            {
+                return new List<OfflineUserProfile>();
+            }
+        }
 
         public static void Save(string email, string accessToken, string refreshToken)
         {

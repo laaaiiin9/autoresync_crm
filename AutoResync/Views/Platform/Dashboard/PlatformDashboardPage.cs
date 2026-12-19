@@ -18,12 +18,72 @@ namespace AutoResync.Views.Platform.Dashboard
     public partial class PlatformDashboardPage : UserControl, IModuleView
     {
         private readonly ApiClient _apiClient;
+        private readonly FlowLayoutPanel _flpFilters;
+        private readonly DateTimePicker _dtStart;
+        private readonly DateTimePicker _dtEnd;
+        private readonly ComboBox _cboPeriod;
+        private readonly Button _btnApply;
+        private readonly Button _btnClear;
 
         public PlatformDashboardPage()
         {
             InitializeComponent();
             DoubleBuffered = true;
+
+            _flpFilters = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.Surface,
+                Dock = DockStyle.Top,
+                MinimumSize = new Size(0, 60),
+                Padding = new Padding(16, 12, 16, 12),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            _flpFilters.Paint += FlpFilters_Paint;
+
+            var lblFrom = new Label { Text = "From:", AutoSize = true, ForeColor = Theme.TextSecondary, Margin = new Padding(0, 8, 6, 6) };
+            _dtStart = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "MMMM dd, yyyy", Size = new Size(168, 28), Margin = new Padding(0, 4, 16, 4), Value = DateTime.Today.AddMonths(-6) };
+            var lblTo = new Label { Text = "To:", AutoSize = true, ForeColor = Theme.TextSecondary, Margin = new Padding(0, 8, 6, 6) };
+            _dtEnd = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "MMMM dd, yyyy", Size = new Size(168, 28), Margin = new Padding(0, 4, 16, 4), Value = DateTime.Today };
+            var lblPeriod = new Label { Text = "Period:", AutoSize = true, ForeColor = Theme.TextSecondary, Margin = new Padding(0, 8, 6, 6) };
+            _cboPeriod = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Size = new Size(116, 28), Margin = new Padding(0, 4, 18, 4) };
+            _cboPeriod.Items.AddRange(new object[] { "Daily", "Weekly", "Monthly", "Yearly" });
+            _cboPeriod.SelectedIndex = 2;
+
+            _btnApply = new Button { Name = "btnApply", Text = "Apply Filters", Size = new Size(118, 32), Margin = new Padding(0, 2, 8, 2), Cursor = Cursors.Hand };
+            _btnApply.Click += async (s, e) => await RefreshDataAsync();
+            _btnClear = new Button { Name = "btnClear", Text = "Clear", Size = new Size(76, 32), Margin = new Padding(0, 2, 0, 2), Cursor = Cursors.Hand };
+            _btnClear.Click += async (s, e) =>
+            {
+                _dtStart.Value = DateTime.Today.AddMonths(-6);
+                _dtEnd.Value = DateTime.Today;
+                _cboPeriod.SelectedIndex = 2;
+                await RefreshDataAsync();
+            };
+
+            _flpFilters.Controls.AddRange(new Control[] { lblFrom, _dtStart, lblTo, _dtEnd, lblPeriod, _cboPeriod, _btnApply, _btnClear });
+            Controls.Add(_flpFilters);
+            int scrollIdx = Controls.IndexOf(pnlScrollHost);
+            if (scrollIdx >= 0) Controls.SetChildIndex(_flpFilters, scrollIdx + 1);
+
             SizeChanged += (s, e) => ReflowDashboardCards();
+        }
+
+        private void FlpFilters_Paint(object sender, PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var canvas = new SolidBrush(Theme.CanvasBackground))
+                e.Graphics.FillRectangle(canvas, _flpFilters.ClientRectangle);
+
+            Rectangle card = new Rectangle(0, 0, Math.Max(1, _flpFilters.Width - 1), Math.Max(1, _flpFilters.Height - 1));
+            using (var path = Theme.CreateRoundedRectPath(card, 8))
+            {
+                using (var fill = new SolidBrush(Theme.Surface))
+                    e.Graphics.FillPath(fill, path);
+                using (var border = new Pen(Color.FromArgb(214, 228, 224), 1f))
+                    e.Graphics.DrawPath(border, path);
+            }
         }
 
         private void ReflowDashboardCards()
@@ -58,7 +118,13 @@ namespace AutoResync.Views.Platform.Dashboard
             lblError.Visible = false;
             try
             {
-                PlatformOverviewDto data = await _apiClient.GetJsonAsync<PlatformOverviewDto>("api/platform/overview");
+                string period = _cboPeriod.SelectedItem != null ? _cboPeriod.SelectedItem.ToString().ToLowerInvariant() : "monthly";
+                string url = string.Format(
+                    "api/platform/overview?startDate={0}&endDate={1}&period={2}",
+                    Uri.EscapeDataString(_dtStart.Value.Date.ToString("yyyy-MM-dd")),
+                    Uri.EscapeDataString(_dtEnd.Value.Date.ToString("yyyy-MM-dd")),
+                    Uri.EscapeDataString(period));
+                PlatformOverviewDto data = await _apiClient.GetJsonAsync<PlatformOverviewDto>(url);
                 var details = data.KpiDetails ?? new Dictionary<string, List<PlatformKpiDetailRowDto>>();
 
                 flpKpis.Controls.Clear();

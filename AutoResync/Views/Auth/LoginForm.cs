@@ -29,21 +29,71 @@ namespace AutoResync.Views.Auth
 
         private void LoginForm_Load(object sender, EventArgs e)
         {
-            BackColor = Theme.Navy;
-            pnlCard.BackColor = Theme.Surface;
-            lblBrand.ForeColor = Theme.Navy;
-            lblSubtitle.ForeColor = Theme.TextSecondary;
+            BackColor = Theme.CanvasBackground;
+            pnlCard.BackColor = Color.White;
+            pnlCard.Padding = new Padding(28, 88, 28, 28);
+            pnlCard.Size = new Size(440, 404);
+
+            lblBrand.Visible = false;
+            lblSubtitle.Visible = false;
+
+            ThemeManager.ApplyTheme(this);
+            ThemeManager.ApplyModernInputFrames(pnlCard);
+
+            BackColor = Theme.CanvasBackground;
+            pnlCard.BackColor = Color.White;
+            lblEmail.ForeColor = Theme.DialogTextPrimary;
+            lblEmail.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
+            lblPassword.ForeColor = Theme.DialogTextPrimary;
+            lblPassword.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
             lblEmailError.BackColor = Color.Transparent;
-            lblEmailError.ForeColor = Theme.Danger;
+            lblEmailError.ForeColor = Theme.DialogError;
             lblPasswordError.BackColor = Color.Transparent;
-            lblPasswordError.ForeColor = Theme.Danger;
+            lblPasswordError.ForeColor = Theme.DialogError;
             lblCapsLock.BackColor = Color.Transparent;
             lblCapsLock.ForeColor = Theme.Warning;
-            lnkForgotPassword.LinkColor = Theme.TealDeep;
-            lnkForgotPassword.ActiveLinkColor = Theme.SlateBlue;
-            ThemeManager.ApplyRoundedCorners(pnlCard, Theme.RadiusLarge);
-            ThemeManager.ApplyRoundedCorners(btnSignIn, Theme.RadiusMedium);
-            ThemeManager.ApplyRoundedCorners(btnTogglePassword, Theme.RadiusSM);
+            chkRememberMe.ForeColor = Theme.DialogTextSecondary;
+            lnkForgotPassword.LinkColor = Theme.DialogPrimary;
+            lnkForgotPassword.ActiveLinkColor = Theme.DialogPrimaryHover;
+
+            // Align Show button to exact same 36px height as the rounded password input frame
+            btnTogglePassword.Size = new Size(68, 34);
+            btnTogglePassword.Margin = new Padding(8, 0, 0, 0);
+            btnTogglePassword.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+
+            // Style Sign In button full-width to align with inputs and options row
+            btnSignIn.Tag = "NoTheme";
+            btnSignIn.FlatStyle = FlatStyle.Flat;
+            btnSignIn.FlatAppearance.BorderSize = 0;
+            btnSignIn.BackColor = Color.White;
+            btnSignIn.Dock = DockStyle.Fill;
+            btnSignIn.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            btnSignIn.Height = 44;
+            btnSignIn.MinimumSize = new Size(0, 44);
+            btnSignIn.Margin = new Padding(0, 14, 0, 2);
+            bool signInHovered = false;
+            btnSignIn.MouseEnter += (s, ev) => { signInHovered = true; btnSignIn.Invalidate(); };
+            btnSignIn.MouseLeave += (s, ev) => { signInHovered = false; btnSignIn.Invalidate(); };
+            btnSignIn.Paint += (s, ev) =>
+            {
+                ev.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var clear = new SolidBrush(Color.White))
+                    ev.Graphics.FillRectangle(clear, btnSignIn.ClientRectangle);
+                Rectangle r = new Rectangle(0, 0, Math.Max(1, btnSignIn.Width - 1), Math.Max(1, btnSignIn.Height - 1));
+                Color fill = !btnSignIn.Enabled
+                    ? Color.FromArgb(148, 163, 184)
+                    : (signInHovered ? Theme.DialogPrimaryHover : Theme.DialogPrimary);
+                using (GraphicsPath p = Theme.CreateRoundedRectPath(r, 6))
+                using (var b = new SolidBrush(fill))
+                    ev.Graphics.FillPath(b, p);
+                TextRenderer.DrawText(
+                    ev.Graphics,
+                    btnSignIn.Text,
+                    new Font("Segoe UI Semibold", 10f, FontStyle.Bold),
+                    r,
+                    Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            };
 
             if (_authApiClient != null)
             {
@@ -113,11 +163,30 @@ namespace AutoResync.Views.Auth
         private void pnlCard_Paint(object sender, PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var accentBrush = new SolidBrush(Theme.PrimaryButtonBg))
+            // Consistent #15192B dark header banner matching BaseDialog / Create Loyalty Program
+            Rectangle headerRect = new Rectangle(0, 0, pnlCard.Width, 74);
+            using (var headerBrush = new SolidBrush(ColorTranslator.FromHtml("#15192B")))
             {
-                e.Graphics.FillRectangle(accentBrush, 0, 0, pnlCard.Width, 4);
+                e.Graphics.FillRectangle(headerBrush, headerRect);
             }
-            using (var pen = new Pen(Theme.BorderSubtle))
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                "AutoResync",
+                new Font("Segoe UI Semibold", 14.5f, FontStyle.Bold),
+                new Rectangle(26, 10, pnlCard.Width - 52, 34),
+                Color.White,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                "Sign in to your AutoResync workspace",
+                new Font("Segoe UI", 9.25f, FontStyle.Regular),
+                new Rectangle(26, 44, pnlCard.Width - 52, 22),
+                Color.FromArgb(186, 204, 220),
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            using (var pen = new Pen(Color.FromArgb(203, 213, 225), 1f))
             {
                 e.Graphics.DrawRectangle(pen, 0, 0, pnlCard.Width - 1, pnlCard.Height - 1);
             }
@@ -187,22 +256,17 @@ namespace AutoResync.Views.Auth
             string email = (txtEmail.Text ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(email))
             {
-                const string msg = "Please enter your email address.";
-                lblEmailError.Text = msg;
+                lblEmailError.Text = "\u26A0 Please enter your email address.";
                 lblEmailError.Visible = true;
-                SetFieldError(txtEmail, msg);
                 return false;
             }
             if (!email.Contains("@") || !email.Contains("."))
             {
-                const string msg = "Enter a valid email address (for example, name@company.com).";
-                lblEmailError.Text = msg;
+                lblEmailError.Text = "\u26A0 Enter a valid email address (for example, name@company.com).";
                 lblEmailError.Visible = true;
-                SetFieldError(txtEmail, msg);
                 return false;
             }
             lblEmailError.Visible = false;
-            SetFieldError(txtEmail, null);
             return true;
         }
 
@@ -210,14 +274,11 @@ namespace AutoResync.Views.Auth
         {
             if (string.IsNullOrWhiteSpace(txtPassword.Text))
             {
-                const string msg = "Please enter your password.";
-                lblPasswordError.Text = msg;
+                lblPasswordError.Text = "\u26A0 Please enter your password.";
                 lblPasswordError.Visible = true;
-                SetFieldError(txtPassword, msg);
                 return false;
             }
             lblPasswordError.Visible = false;
-            SetFieldError(txtPassword, null);
             return true;
         }
 
@@ -235,7 +296,8 @@ namespace AutoResync.Views.Auth
             bool passwordValid = ValidatePasswordField();
             if (!emailValid || !passwordValid)
             {
-                FocusFirstInvalidControl();
+                if (!emailValid) txtEmail.Focus();
+                else txtPassword.Focus();
                 return;
             }
 

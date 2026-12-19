@@ -8,7 +8,7 @@ namespace AutoResync.api.Interfaces.Platform;
 
 public interface IPlatformAdminService
 {
-    Task<PlatformOverviewDto> GetOverviewAsync(CancellationToken ct = default);
+    Task<PlatformOverviewDto> GetOverviewAsync(DateTime? startDate = null, DateTime? endDate = null, string? period = null, CancellationToken ct = default);
 
     // Platform Users
     Task<PagedResult<PlatformUserDto>> GetPlatformUsersAsync(string? search, bool includeArchived, int pageNumber, int pageSize, CancellationToken ct = default);
@@ -29,6 +29,7 @@ public interface IPlatformAdminService
     Task<SubscriptionDto> CreateSubscriptionAsync(CreateSubscriptionRequestDto request, int? actorUserId, CancellationToken ct = default);
     Task<SubscriptionDto> ChangeSubscriptionPlanAsync(int subscriptionId, ChangeSubscriptionPlanRequestDto request, int? actorUserId, CancellationToken ct = default);
     Task RecordSubscriptionPaymentAsync(int subscriptionId, RecordSubscriptionPaymentRequestDto request, int? actorUserId, CancellationToken ct = default);
+    Task<PagedResult<SubscriptionPaymentHistoryDto>> GetSubscriptionPaymentsAsync(string? search, int pageNumber, int pageSize, CancellationToken ct = default);
     Task SuspendSubscriptionAsync(int subscriptionId, int? actorUserId, CancellationToken ct = default);
     Task ReactivateSubscriptionAsync(int subscriptionId, int? actorUserId, CancellationToken ct = default);
     Task SoftDeleteSubscriptionAsync(int id, int? actorUserId, CancellationToken ct = default);

@@ -10,6 +10,7 @@ using AutoResync.api.Repositories.PlatformUsers;
 using AutoResync.api.Repositories.Tenants;
 using AutoResync.api.Services.Auth;
 using AutoResync.api.Services.BusinessIntelligence;
+using AutoResync.api.Services.Notifications;
 using AutoResync.api.Services.Platform;
 using AutoResync.api.Services.Tenant;
 using AutoResync.infrastructure.DependencyInjection;
@@ -76,6 +77,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ILoyaltyService, LoyaltyService>();
         services.AddScoped<IRetentionService, RetentionService>();
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<IEmailService, SmtpEmailService>();
         services.AddScoped<ISyncService, SyncService>();
 
         // Phase 9: Business Intelligence & Reporting

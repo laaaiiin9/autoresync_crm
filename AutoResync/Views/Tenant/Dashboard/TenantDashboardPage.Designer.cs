@@ -135,7 +135,7 @@ namespace AutoResync.Views.Tenant.Dashboard
             this.dtStart.Location = new System.Drawing.Point(62, 16);
             this.dtStart.Margin = new System.Windows.Forms.Padding(0, 4, 16, 4);
             this.dtStart.Name = "dtStart";
-            this.dtStart.Size = new System.Drawing.Size(124, 28);
+            this.dtStart.Size = new System.Drawing.Size(168, 28);
             this.dtStart.TabIndex = 1;
 
             this.lblTo.AutoSize = true;
@@ -151,7 +151,7 @@ namespace AutoResync.Views.Tenant.Dashboard
             this.dtEnd.Location = new System.Drawing.Point(232, 16);
             this.dtEnd.Margin = new System.Windows.Forms.Padding(0, 4, 16, 4);
             this.dtEnd.Name = "dtEnd";
-            this.dtEnd.Size = new System.Drawing.Size(124, 28);
+            this.dtEnd.Size = new System.Drawing.Size(168, 28);
             this.dtEnd.TabIndex = 3;
 
             this.lblBranch.AutoSize = true;

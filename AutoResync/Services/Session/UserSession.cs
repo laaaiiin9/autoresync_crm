@@ -20,6 +20,8 @@ namespace AutoResync.Services.Session
         public static string Email { get; private set; }
         public static int? TenantId { get; private set; }
         public static string CompanyName { get; private set; }
+        public static string PlanCode { get; private set; }
+        public static string PlanName { get; private set; }
         public static IReadOnlyList<string> Roles { get; private set; } = new List<string>();
         public static IReadOnlyList<string> Permissions { get; private set; } = new List<string>();
         public static IReadOnlyList<int> AuthorizedBranchIds { get; private set; } = new List<int>();
@@ -29,6 +31,18 @@ namespace AutoResync.Services.Session
 
         public static bool IsPlatformUser =>
             string.Equals(AccountScope, "Platform", StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsStarterPlan =>
+            !IsPlatformUser && (string.Equals(PlanCode, "STARTER", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(PlanName) && PlanName.IndexOf("Starter", StringComparison.OrdinalIgnoreCase) >= 0));
+
+        public static bool IsProfessionalPlan =>
+            !IsPlatformUser && (string.Equals(PlanCode, "PRO", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(PlanName) && PlanName.IndexOf("Professional", StringComparison.OrdinalIgnoreCase) >= 0));
+
+        public static bool IsEnterprisePlan =>
+            IsPlatformUser || string.Equals(PlanCode, "ENTERPRISE", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(PlanName) && PlanName.IndexOf("Enterprise", StringComparison.OrdinalIgnoreCase) >= 0);
 
         public static bool HasPermission(string permissionCode)
         {
@@ -48,6 +62,8 @@ namespace AutoResync.Services.Session
             Email = response.Email;
             TenantId = response.TenantId;
             CompanyName = response.CompanyName;
+            PlanCode = response.PlanCode;
+            PlanName = response.PlanName;
             Roles = response.Roles ?? new List<string>();
             Permissions = response.Permissions ?? new List<string>();
             AuthorizedBranchIds = response.AuthorizedBranchIds ?? new List<int>();
@@ -74,6 +90,8 @@ namespace AutoResync.Services.Session
             Email = null;
             TenantId = null;
             CompanyName = null;
+            PlanCode = null;
+            PlanName = null;
             Roles = new List<string>();
             Permissions = new List<string>();
             AuthorizedBranchIds = new List<int>();

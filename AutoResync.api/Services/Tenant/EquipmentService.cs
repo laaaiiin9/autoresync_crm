@@ -109,8 +109,8 @@ public sealed class EquipmentService : IEquipmentService
                     || r.Status == EquipmentRequestStatus.ReturnPending)
                 && r.Items.Any(i => i.EquipmentId == id), ct);
 
-        if (hasActiveRequest)
-            throw new DomainException("Cannot deactivate this equipment while there is an active approved or borrowed tool request.");
+        if (hasActiveRequest || entity.AvailableQuantity < entity.TotalQuantity || entity.Status == EquipmentStatus.InUse)
+            throw new DomainException("Cannot deactivate this equipment while it is currently in use or has an active tool request.");
 
         entity.IsDeleted = true;
         entity.Status = EquipmentStatus.Retired;
@@ -129,6 +129,98 @@ public sealed class EquipmentService : IEquipmentService
         entity.DeletedAt = null;
         entity.DeletedBy = null;
         await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task<EquipmentDto> AddStockAsync(int id, int quantityToAdd, CancellationToken ct = default)
+    {
+        if (quantityToAdd <= 0)
+            throw new DomainException("Quantity to add must be at least 1.");
+
+        var entity = await _db.Equipment.FirstOrDefaultAsync(e => e.Id == id, ct)
+            ?? throw new NotFoundException("Equipment", id);
+
+        entity.TotalQuantity += quantityToAdd;
+        entity.AvailableQuantity += quantityToAdd;
+        if (entity.AvailableQuantity > 0 && (entity.Status == EquipmentStatus.InUse || entity.Status == EquipmentStatus.Damaged || entity.Status == EquipmentStatus.Retired))
+        {
+            entity.Status = EquipmentStatus.Available;
+            if (string.Equals(entity.Condition, "Damaged", StringComparison.OrdinalIgnoreCase))
+                entity.Condition = "Good";
+        }
+        entity.UpdatedBy = _tenantContext.UserId;
+
+        await _db.SaveChangesAsync(ct);
+        return await GetByIdAsync(id, ct);
+    }
+
+    public async Task<EquipmentDto> DeductStockAsync(int id, DeductEquipmentStockRequestDto request, CancellationToken ct = default)
+    {
+        if (request == null || request.QuantityToDeduct <= 0)
+            throw new DomainException("Quantity to deduct must be at least 1.");
+
+        string reasonType = string.IsNullOrWhiteSpace(request.ReasonType) ? "Damaged / Broken" : request.ReasonType.Trim();
+        string reason = (request.Reason ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new DomainException("Please provide a reason for deducting equipment stock.");
+
+        var entity = await _db.Equipment.FirstOrDefaultAsync(e => e.Id == id, ct)
+            ?? throw new NotFoundException("Equipment", id);
+
+        if (request.QuantityToDeduct > entity.AvailableQuantity)
+            throw new DomainException($"Cannot deduct {request.QuantityToDeduct} unit(s). Only {entity.AvailableQuantity} unit(s) are currently available (checked-out tools must be processed via Tool Returns).");
+
+        entity.TotalQuantity = Math.Max(0, entity.TotalQuantity - request.QuantityToDeduct);
+        entity.AvailableQuantity = Math.Max(0, entity.AvailableQuantity - request.QuantityToDeduct);
+
+        if (entity.TotalQuantity == 0)
+        {
+            if (reasonType.IndexOf("Damaged", StringComparison.OrdinalIgnoreCase) >= 0 || reasonType.IndexOf("Broken", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                entity.Condition = "Damaged";
+                entity.Status = EquipmentStatus.Damaged;
+            }
+            else if (reasonType.IndexOf("Lost", StringComparison.OrdinalIgnoreCase) >= 0 || reasonType.IndexOf("Retired", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                entity.Status = EquipmentStatus.Retired;
+            }
+        }
+        else if (entity.AvailableQuantity == 0 && entity.TotalQuantity > 0)
+        {
+            entity.Status = EquipmentStatus.InUse;
+        }
+
+        entity.UpdatedBy = _tenantContext.UserId;
+
+        var actorEmployeeId = await _db.Employees
+            .AsNoTracking()
+            .Where(e => !e.IsDeleted && e.UserId == _tenantContext.UserId)
+            .Select(e => (int?)e.Id)
+            .FirstOrDefaultAsync(ct)
+            ?? await _db.Employees
+                .AsNoTracking()
+                .Where(e => !e.IsDeleted && e.BranchId == entity.BranchId)
+                .Select(e => (int?)e.Id)
+                .FirstOrDefaultAsync(ct)
+            ?? await _db.Employees
+                .AsNoTracking()
+                .Where(e => !e.IsDeleted)
+                .Select(e => (int?)e.Id)
+                .FirstOrDefaultAsync(ct);
+
+        if (actorEmployeeId.HasValue)
+        {
+            _db.EquipmentTransactions.Add(new EquipmentTransaction
+            {
+                EquipmentId = entity.Id,
+                EmployeeId = actorEmployeeId.Value,
+                TransactionType = "StockDeducted",
+                Quantity = request.QuantityToDeduct,
+                ConditionNotes = $"{reasonType}: {reason}"
+            });
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return await GetByIdAsync(id, ct);
     }
 
     public async Task<PagedResult<EquipmentRequestDto>> GetRequestsAsync(int pageNumber, int pageSize, CancellationToken ct = default)
@@ -151,6 +243,7 @@ public sealed class EquipmentService : IEquipmentService
                 Purpose = r.Purpose,
                 ReviewRemarks = r.ReviewRemarks,
                 RequestedAt = r.RequestedAt,
+                ReturnedAt = r.Status == EquipmentRequestStatus.Returned ? (r.UpdatedAt ?? r.ReviewedAt) : null,
                 TotalItems = r.Items.Sum(i => i.QuantityRequested),
                 IsDeleted = r.IsDeleted
             }).ToListAsync(ct);
@@ -268,25 +361,48 @@ public sealed class EquipmentService : IEquipmentService
         string condition = string.IsNullOrWhiteSpace(request?.Condition) ? "Good" : request!.Condition.Trim();
         string remarks = (request?.Remarks ?? string.Empty).Trim();
         bool isGood = string.Equals(condition, "Good", StringComparison.OrdinalIgnoreCase);
+        bool isLost = string.Equals(condition, "Lost", StringComparison.OrdinalIgnoreCase);
+        bool isDamaged = condition.IndexOf("Damaged", StringComparison.OrdinalIgnoreCase) >= 0;
 
         if (!isGood && string.IsNullOrWhiteSpace(remarks))
-            throw new DomainException("Please provide a reason/remarks when a returned tool is damaged or needs maintenance.");
+            throw new DomainException("Please provide a reason/remarks when a returned tool is Damaged or Lost.");
 
         foreach (var item in req.Items)
         {
-            item.QuantityReturned = item.QuantityRequested;
             if (isGood)
             {
+                item.QuantityReturned = item.QuantityRequested;
                 item.Equipment.AvailableQuantity = Math.Min(item.Equipment.TotalQuantity, item.Equipment.AvailableQuantity + item.QuantityRequested);
                 if (item.Equipment.AvailableQuantity > 0 && item.Equipment.Status == EquipmentStatus.InUse)
                     item.Equipment.Status = EquipmentStatus.Available;
             }
+            else if (isLost)
+            {
+                item.QuantityReturned = 0;
+                // Lost units do NOT return to Available and are written off from TotalQuantity
+                item.Equipment.TotalQuantity = Math.Max(item.Equipment.AvailableQuantity, item.Equipment.TotalQuantity - item.QuantityRequested);
+                if (item.Equipment.TotalQuantity == 0)
+                    item.Equipment.Status = EquipmentStatus.Retired;
+                else if (item.Equipment.AvailableQuantity > 0)
+                    item.Equipment.Status = EquipmentStatus.Available;
+            }
+            else if (isDamaged)
+            {
+                item.QuantityReturned = item.QuantityRequested;
+                // Damaged units do NOT return to Available and are removed from active TotalQuantity
+                item.Equipment.TotalQuantity = Math.Max(item.Equipment.AvailableQuantity, item.Equipment.TotalQuantity - item.QuantityRequested);
+                item.Equipment.Condition = "Damaged";
+                if (item.Equipment.AvailableQuantity == 0)
+                    item.Equipment.Status = EquipmentStatus.Damaged;
+                else
+                    item.Equipment.Status = EquipmentStatus.Available;
+            }
             else
             {
+                item.QuantityReturned = item.QuantityRequested;
                 item.Equipment.Condition = condition;
-                item.Equipment.Status = condition.IndexOf("Damaged", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? EquipmentStatus.Damaged
-                    : EquipmentStatus.UnderMaintenance;
+                if (item.Equipment.AvailableQuantity == 0)
+                    item.Equipment.Status = EquipmentStatus.UnderMaintenance;
             }
 
             _db.EquipmentTransactions.Add(new EquipmentTransaction
@@ -294,7 +410,7 @@ public sealed class EquipmentService : IEquipmentService
                 EquipmentId = item.EquipmentId,
                 EquipmentRequestId = req.Id,
                 EmployeeId = req.RequestedByEmployeeId,
-                TransactionType = isGood ? "Returned" : "MaintenanceOut",
+                TransactionType = isGood ? "Returned" : isLost ? "Lost" : isDamaged ? "DamagedReturn" : "MaintenanceOut",
                 Quantity = item.QuantityRequested,
                 ConditionNotes = string.IsNullOrWhiteSpace(remarks) ? condition : $"{condition}: {remarks}"
             });

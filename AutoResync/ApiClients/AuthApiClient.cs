@@ -1,7 +1,7 @@
 using System;
 using System.Net.Http;
 using System.Threading.Tasks;
-using AutoResync.Models.Authentication;
+using AutoResync.DTOs.Auth;
 using AutoResync.Services.Api;
 using AutoResync.Services.Errors;
 using AutoResync.Services.Session;
@@ -48,7 +48,8 @@ namespace AutoResync.ApiClients
                     };
                 }
 
-                ApplyAuthResponse(response);
+                ApplyAuthResponse(response, isOfflineMode: false);
+                SecureTokenStore.SaveOfflineProfile(response, password ?? string.Empty);
 
                 if (rememberMe)
                 {
@@ -65,6 +66,26 @@ namespace AutoResync.ApiClients
                     Response = response
                 };
             }
+            catch (Exception ex) when (IsNetworkUnavailable(ex))
+            {
+                // Server unreachable (no Wi-Fi / offline): allow DPAPI-verified offline sign-in
+                AuthResponseDto cached = SecureTokenStore.TryOfflineLogin(email, password);
+                if (cached != null)
+                {
+                    ApplyAuthResponse(cached, isOfflineMode: true);
+                    return new AuthLoginResult
+                    {
+                        Succeeded = true,
+                        Response = cached
+                    };
+                }
+
+                return new AuthLoginResult
+                {
+                    Succeeded = false,
+                    ErrorMessage = "You appear to be offline and no cached session was found for this account on this PC. Connect to the internet once to sign in, then offline login will work automatically."
+                };
+            }
             catch (Exception ex)
             {
                 return new AuthLoginResult
@@ -73,6 +94,13 @@ namespace AutoResync.ApiClients
                     ErrorMessage = UserMessageService.FormatUserMessage(ex, isLoginContext: true)
                 };
             }
+        }
+
+        private static bool IsNetworkUnavailable(Exception ex)
+        {
+            if (ex is HttpRequestException || ex is TaskCanceledException) return true;
+            if (ex.InnerException != null) return IsNetworkUnavailable(ex.InnerException);
+            return false;
         }
 
         public async Task<bool> TryRestoreSessionAsync()
@@ -113,35 +141,10 @@ namespace AutoResync.ApiClients
             return saved != null ? (saved.Email ?? string.Empty) : string.Empty;
         }
 
-        private void ApplyAuthResponse(AuthResponseDto response)
+        private void ApplyAuthResponse(AuthResponseDto response, bool isOfflineMode = false)
         {
             _apiClient.SetBearerToken(response.AccessToken);
-
-            UserSession.SetSession(new AutoResync.DTOs.Auth.AuthResponseDto
-            {
-                AccessToken = response.AccessToken,
-                AccessTokenExpiresAtUtc = response.AccessTokenExpiresAtUtc,
-                RefreshToken = response.RefreshToken,
-                RefreshTokenExpiresAtUtc = response.RefreshTokenExpiresAtUtc,
-                AccountScope = response.AccountScope,
-                UserId = response.UserId,
-                FullName = response.FullName,
-                Email = response.Email,
-                TenantId = response.TenantId,
-                CompanyName = response.CompanyName,
-                Roles = response.Roles,
-                Permissions = response.Permissions,
-                AuthorizedBranchIds = response.AuthorizedBranchIds,
-                AuthorizedNavigationModules = response.AuthorizedNavigationModules,
-                RequiresTermsAcceptance = response.RequiresTermsAcceptance,
-                PendingTerms = response.PendingTerms == null ? null : new AutoResync.DTOs.Auth.PendingTermsDto
-                {
-                    TermsVersionId = response.PendingTerms.TermsVersionId,
-                    VersionNumber = response.PendingTerms.VersionNumber,
-                    Title = response.PendingTerms.Title,
-                    Content = response.PendingTerms.Content
-                }
-            });
+            UserSession.SetSession(response, isOfflineMode);
         }
 
         public async Task AcceptTermsAsync(int termsVersionId)

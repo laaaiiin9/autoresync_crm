@@ -26,6 +26,29 @@ namespace AutoResync.DTOs.Tenant
         public double Percentage { get; set; }
     }
 
+    public sealed class BiRecommendedActionDto
+    {
+        public string ActionKey { get; set; }
+        public string ButtonText { get; set; }
+        public string RecommendationTitle { get; set; }
+        public string Rationale { get; set; }
+        public string BiBasis { get; set; }
+        public string BiFinding { get; set; }
+        public string ExpectedOutcome { get; set; }
+        public string SuggestedName { get; set; }
+        public string SuggestedPromoCode { get; set; }
+        public string SuggestedDescription { get; set; }
+        public string DiscountType { get; set; }
+        public decimal SuggestedDiscountValue { get; set; }
+        public decimal? SuggestedMinimumSpend { get; set; }
+        public string TargetCustomerSegment { get; set; }
+        public string TargetServiceCategory { get; set; }
+        public decimal SuggestedPointsPerUnit { get; set; }
+        public decimal SuggestedValuePerPoint { get; set; }
+        public int SuggestedMinRedeemPoints { get; set; }
+        public string TargetModuleOrReport { get; set; }
+    }
+
     public sealed class BiChartResponseDto
     {
         public string Title { get; set; }
@@ -33,7 +56,27 @@ namespace AutoResync.DTOs.Tenant
         public string PrimarySeriesName { get; set; }
         public string SecondarySeriesName { get; set; }
         public bool IsSingleBranchFallback { get; set; }
+        public string WhatItRepresents { get; set; }
+        public string CurrentAnalysis { get; set; }
+        public List<string> Observations { get; set; }
+        public List<BiRecommendedActionDto> Recommendations { get; set; }
         public List<ChartPointDto> Points { get; set; }
+    }
+
+    public sealed class ReportKpiItemDto
+    {
+        public string Label { get; set; }
+        public string Value { get; set; }
+        public string Comparison { get; set; }
+        public string Accent { get; set; }
+    }
+
+    public sealed class ReportSubtotalItemDto
+    {
+        public string GroupLabel { get; set; }
+        public int RecordCount { get; set; }
+        public decimal SubtotalAmount { get; set; }
+        public string ShareDisplay { get; set; }
     }
 
     public sealed class DetailedReportRowDto
@@ -43,6 +86,7 @@ namespace AutoResync.DTOs.Tenant
         public string Col3 { get; set; }
         public string Col4 { get; set; }
         public string Col5 { get; set; }
+        public string Col6 { get; set; }
         public decimal NumericValue { get; set; }
     }
 
@@ -50,8 +94,17 @@ namespace AutoResync.DTOs.Tenant
     {
         public string ReportTitle { get; set; }
         public string Description { get; set; }
+        public string CompanyName { get; set; }
+        public string BranchScope { get; set; }
+        public string GeneratedBy { get; set; }
+        public DateTime GeneratedAt { get; set; }
+        public string AppliedFiltersSummary { get; set; }
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
+        public List<ReportKpiItemDto> Kpis { get; set; }
+        public BiChartResponseDto Chart { get; set; }
+        public List<ReportSubtotalItemDto> Subtotals { get; set; }
+        public List<string> TrendsAndObservations { get; set; }
         public List<string> Headers { get; set; }
         public List<DetailedReportRowDto> Rows { get; set; }
         public string SummaryText { get; set; }
@@ -64,6 +117,10 @@ namespace AutoResync.DTOs.Tenant
         public string Value { get; set; }
         public string Subtitle { get; set; }
         public string Accent { get; set; }
+        public string WhatItRepresents { get; set; }
+        public string CurrentAnalysis { get; set; }
+        public List<string> Observations { get; set; }
+        public List<BiRecommendedActionDto> Recommendations { get; set; }
     }
 
     public sealed class DashboardChartItemDto

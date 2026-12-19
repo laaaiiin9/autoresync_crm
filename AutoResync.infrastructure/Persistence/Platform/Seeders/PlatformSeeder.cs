@@ -57,40 +57,71 @@ public static class PlatformSeeder
                 {
                     Name = "Starter",
                     Code = "STARTER",
-                    Description = "Single-branch automotive repair shop essentials.",
+                    Description = "1 Branch, 5 User Accounts, Basic Reports only, No Loyalty Management, Simple Analytics.",
                     MonthlyPrice = 1499m,
                     QuarterlyPrice = 4199m,
                     YearlyPrice = 14990m,
                     MaxBranches = 1,
-                    MaxUsers = 10,
+                    MaxUsers = 5,
                     IsActive = true
                 },
                 new SubscriptionPlan
                 {
                     Name = "Professional",
                     Code = "PRO",
-                    Description = "Multi-branch operations with full Business Intelligence and loyalty.",
+                    Description = "Up to 3 Branches, 15 User Accounts, Basic Reports only, Loyalty Management, Standard Analytics.",
                     MonthlyPrice = 2999m,
                     QuarterlyPrice = 8499m,
                     YearlyPrice = 29990m,
-                    MaxBranches = 5,
-                    MaxUsers = 50,
+                    MaxBranches = 3,
+                    MaxUsers = 15,
                     IsActive = true
                 },
                 new SubscriptionPlan
                 {
                     Name = "Enterprise",
                     Code = "ENTERPRISE",
-                    Description = "High-volume repair shop networks with dedicated support.",
+                    Description = "Unlimited Branches & Users, Full Reports with CSV/PDF Export, Loyalty Management, Full Analytics.",
                     MonthlyPrice = 5999m,
                     QuarterlyPrice = 16999m,
                     YearlyPrice = 59990m,
-                    MaxBranches = 25,
-                    MaxUsers = 250,
+                    MaxBranches = 999,
+                    MaxUsers = 500,
                     IsActive = true
                 });
 
             await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            // Sync legacy default quotas to the updated tier limits cleanly
+            var plans = await dbContext.SubscriptionPlans.ToListAsync(cancellationToken);
+            var changed = false;
+            foreach (var p in plans)
+            {
+                if (p.Code == "STARTER" && (p.MaxUsers == 10 || p.MaxUsers == 3))
+                {
+                    p.MaxBranches = 1;
+                    p.MaxUsers = 5;
+                    p.Description = "1 Branch, 5 User Accounts, Basic Reports only, No Loyalty Management, Simple Analytics.";
+                    changed = true;
+                }
+                else if (p.Code == "PRO" && (p.MaxBranches == 5 || p.MaxUsers == 50))
+                {
+                    p.MaxBranches = 3;
+                    p.MaxUsers = 15;
+                    p.Description = "Up to 3 Branches, 15 User Accounts, Basic Reports only, Loyalty Management, Standard Analytics.";
+                    changed = true;
+                }
+                else if (p.Code == "ENTERPRISE" && (p.MaxBranches == 25 || p.MaxUsers == 250))
+                {
+                    p.MaxBranches = 999;
+                    p.MaxUsers = 500;
+                    p.Description = "Unlimited Branches & Users, Full Reports with CSV/PDF Export, Loyalty Management, Full Analytics.";
+                    changed = true;
+                }
+            }
+            if (changed) await dbContext.SaveChangesAsync(cancellationToken);
         }
 
         // Seed 6 default global Platform Settings idempotently

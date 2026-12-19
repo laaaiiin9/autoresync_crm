@@ -1,6 +1,7 @@
 using AutoResync.api.DTOs.Tenant.Loyalty;
 using AutoResync.api.DTOs.Tenant.Retention;
 using AutoResync.api.Interfaces.Tenant;
+using AutoResync.api.Services.Notifications;
 using AutoResync.domain.Common;
 using AutoResync.domain.Entities.Tenant.Notifications;
 using AutoResync.domain.Entities.Tenant.Retention;
@@ -16,11 +17,13 @@ public sealed class RetentionService : IRetentionService
 {
     private readonly TenantDbContext _db;
     private readonly ITenantContext _ctx;
+    private readonly IEmailService _emailService;
 
-    public RetentionService(TenantDbContext db, ITenantContext ctx)
+    public RetentionService(TenantDbContext db, ITenantContext ctx, IEmailService emailService)
     {
         _db = db;
         _ctx = ctx;
+        _emailService = emailService;
     }
 
     // --- Discount & Promotion Management ---
@@ -92,7 +95,7 @@ public sealed class RetentionService : IRetentionService
 
         var cutoff30 = DateTime.UtcNow.AddDays(-30);
         var payQuery = _db.Payments.AsNoTracking()
-            .Where(p => p.Status == PaymentStatus.Completed && p.PaidAt >= cutoff30);
+            .Where(p => (p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial) && p.PaidAt >= cutoff30);
         if (branchIds.Count > 0) payQuery = payQuery.Where(p => branchIds.Contains(p.BranchId));
         decimal sales30 = await payQuery.SumAsync(p => (decimal?)p.Amount, ct) ?? 0m;
 
@@ -328,10 +331,16 @@ public sealed class RetentionService : IRetentionService
             .OrderBy(d => d.Name)
             .ToListAsync(ct);
 
+        var jobIdStr = job.Id.ToString();
+        bool alreadyDiscounted = await _db.TenantAuditLogs.AsNoTracking()
+            .AnyAsync(l => l.Action == "Discount.Applied" && l.EntityName == "RepairJob" && l.EntityId == jobIdStr, ct);
+
         var items = new List<DiscountEligibilityItemDto>();
         foreach (var promo in promos)
         {
-            var (eligible, reason) = EvaluateEligibility(promo, completedVisits, daysSinceLast, loyaltyPts, job.TotalCost);
+            var (eligible, reason) = alreadyDiscounted
+                ? (false, "A discount promotion has already been applied to this repair job.")
+                : EvaluateEligibility(promo, completedVisits, daysSinceLast, loyaltyPts, job.TotalCost);
             decimal est = promo.DiscountType == "Percentage"
                 ? Math.Round(job.TotalCost * (promo.DiscountValue / 100m), 2)
                 : promo.DiscountValue;
@@ -377,6 +386,12 @@ public sealed class RetentionService : IRetentionService
         if (job.Status == RepairJobStatus.Cancelled)
             throw new DomainException("Cannot apply a discount to a cancelled repair job.");
 
+        var jobIdStr = job.Id.ToString();
+        bool alreadyDiscounted = await _db.TenantAuditLogs.AsNoTracking()
+            .AnyAsync(l => l.Action == "Discount.Applied" && l.EntityName == "RepairJob" && l.EntityId == jobIdStr, ct);
+        if (alreadyDiscounted)
+            throw new DomainException("A discount promotion has already been applied to this repair job and cannot be applied again.");
+
         var priorJobs = await _db.RepairJobs.AsNoTracking()
             .Where(r => r.CustomerId == job.CustomerId && r.Id != job.Id && !r.IsDeleted && r.Status != RepairJobStatus.Cancelled)
             .Select(r => r.CreatedAt)
@@ -421,6 +436,212 @@ public sealed class RetentionService : IRetentionService
             PromoCode = promo.PromoCode,
             DiscountAmount = discountAmount,
             UpdatedTotalCost = job.TotalCost
+        };
+    }
+
+    public async Task<EmailCampaignResultDto> NotifyEligibleCustomersForDiscountAsync(int discountId, CancellationToken ct = default)
+    {
+        var promo = await _db.DiscountPromotions.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == discountId && !d.IsDeleted, ct)
+            ?? throw new NotFoundException("DiscountPromotion", discountId);
+
+        if (promo.ApprovalStatus != "Approved" || !promo.IsActive)
+            throw new DomainException("Only Owner-approved and active discount promotions can be announced to customers.");
+
+        var branchIds = _ctx.AuthorizedBranchIds;
+        var customersQuery = _db.Customers.AsNoTracking().Where(c => !c.IsDeleted && c.IsActive);
+        if (branchIds.Count > 0) customersQuery = customersQuery.Where(c => branchIds.Contains(c.BranchId));
+        var customers = await customersQuery.ToListAsync(ct);
+
+        var customerIds = customers.Select(c => c.Id).ToList();
+        var visitsLookup = await _db.RepairJobs.AsNoTracking()
+            .Where(j => customerIds.Contains(j.CustomerId) && !j.IsDeleted && j.Status != RepairJobStatus.Cancelled)
+            .GroupBy(j => j.CustomerId)
+            .Select(g => new { CustomerId = g.Key, Visits = g.Count(), LastVisit = g.Max(x => x.CreatedAt) })
+            .ToDictionaryAsync(x => x.CustomerId, ct);
+
+        var loyaltyLookup = await _db.CustomerLoyaltyAccounts.AsNoTracking()
+            .Where(a => customerIds.Contains(a.CustomerId))
+            .GroupBy(a => a.CustomerId)
+            .Select(g => new { CustomerId = g.Key, Points = g.Sum(x => x.PointsBalance) })
+            .ToDictionaryAsync(x => x.CustomerId, x => x.Points, ct);
+
+        int eligibleCount = 0, sentCount = 0, noEmailCount = 0, failedCount = 0;
+        var validText = promo.ValidUntil.HasValue
+            ? $"{promo.ValidFrom:MMMM dd, yyyy} to {promo.ValidUntil.Value:MMMM dd, yyyy}"
+            : $"Starting {promo.ValidFrom:MMMM dd, yyyy} (No Expiry)";
+        var discountLabel = promo.DiscountType == "Percentage" ? $"{promo.DiscountValue:0.##}% OFF" : $"₱{promo.DiscountValue:N2} OFF";
+
+        foreach (var c in customers)
+        {
+            visitsLookup.TryGetValue(c.Id, out var stat);
+            int visits = stat?.Visits ?? 0;
+            int? daysSinceLast = stat != null ? (int)Math.Max(0, (DateTime.UtcNow - stat.LastVisit).TotalDays) : (int?)null;
+            int pts = loyaltyLookup.TryGetValue(c.Id, out var lp) ? lp : 0;
+
+            var (eligible, _) = EvaluateEligibility(promo, visits, daysSinceLast, pts, promo.MinimumSpend ?? 100000m);
+            if (!eligible) continue;
+
+            eligibleCount++;
+            if (string.IsNullOrWhiteSpace(c.Email))
+            {
+                noEmailCount++;
+                continue;
+            }
+
+            var fullName = $"{c.FirstName} {c.LastName}".Trim();
+            var subject = $"Special Offer: {promo.Name} ({discountLabel}) — Code: {promo.PromoCode}";
+            var html = $@"
+<div style='font-family:Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;'>
+  <div style='background:#15192B;color:#ffffff;padding:18px 24px;'>
+    <h2 style='margin:0;font-size:18px;'>{promo.Name}</h2>
+  </div>
+  <div style='padding:24px;color:#0f172a;line-height:1.6;'>
+    <p>Hi <strong>{fullName}</strong>,</p>
+    <p>Great news! You qualify for our exclusive promotion: <strong>{promo.Name} ({discountLabel})</strong>.</p>
+    <div style='background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:14px 18px;margin:16px 0;'>
+      <p style='margin:0;font-size:15px;'>Promo Code: <strong style='color:#1d4ed8;font-size:17px;'>{promo.PromoCode}</strong></p>
+      <p style='margin:6px 0 0 0;color:#475569;'>Validity: <strong>{validText}</strong></p>
+      {(promo.MinimumSpend.HasValue ? $"<p style='margin:4px 0 0 0;color:#475569;'>Minimum Spend: ₱{promo.MinimumSpend.Value:N2}</p>" : "")}
+    </div>
+    <p style='color:#475569;font-size:13px;'>Simply mention promo code <strong>{promo.PromoCode}</strong> on your next visit to claim your discount!</p>
+  </div>
+</div>";
+
+            var res = await _emailService.SendEmailAsync(c.Email, subject, html, ct);
+            if (res.Sent) sentCount++;
+            else failedCount++;
+
+            _db.Notifications.Add(new Notification
+            {
+                BranchId = c.BranchId,
+                NotificationType = "DiscountPromoEmail",
+                Title = subject,
+                Message = $"Promo {promo.PromoCode} ({discountLabel}) sent to {c.Email}.",
+                DeliveryStatus = res.Sent ? "Sent" : (res.SkippedNotConfigured ? "Queued (SMTP not configured)" : $"Failed: {res.Error}"),
+                CreatedBy = _ctx.UserId
+            });
+        }
+
+        _db.TenantAuditLogs.Add(new TenantAuditLog
+        {
+            ActorUserId = _ctx.UserId,
+            ActorEmail = _ctx.Email,
+            Action = "Retention.PromoEmailCampaign",
+            EntityName = "Retention",
+            EntityId = promo.PromoCode,
+            Details = $"Notified eligible customers for {promo.PromoCode}: {sentCount} sent, {noEmailCount} without email, {failedCount} failed (out of {eligibleCount} eligible).",
+            OccurredAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync(ct);
+
+        var summary = !_emailService.IsConfigured
+            ? $"Found {eligibleCount} eligible customer(s) ({noEmailCount} missing email). Configure EmailSettings in appsettings.Production.json to deliver emails."
+            : $"Promotion '{promo.PromoCode}' emailed to {sentCount} of {eligibleCount} eligible customer(s) ({noEmailCount} no email, {failedCount} failed).";
+
+        return new EmailCampaignResultDto
+        {
+            CampaignName = promo.Name,
+            EligibleCount = eligibleCount,
+            SentCount = sentCount,
+            SkippedNoEmailCount = noEmailCount,
+            FailedCount = failedCount,
+            SmtpConfigured = _emailService.IsConfigured,
+            SummaryMessage = summary
+        };
+    }
+
+    public async Task<EmailCampaignResultDto> SendWinBackEmailsAsync(CancellationToken ct = default)
+    {
+        var branchIds = _ctx.AuthorizedBranchIds;
+        var customersQuery = _db.Customers.AsNoTracking().Where(c => !c.IsDeleted && c.IsActive);
+        if (branchIds.Count > 0) customersQuery = customersQuery.Where(c => branchIds.Contains(c.BranchId));
+        var customers = await customersQuery.ToListAsync(ct);
+
+        var customerIds = customers.Select(c => c.Id).ToList();
+        var cutoff90 = DateTime.UtcNow.AddDays(-90);
+
+        var lastVisits = await _db.RepairJobs.AsNoTracking()
+            .Where(j => customerIds.Contains(j.CustomerId) && !j.IsDeleted && j.Status != RepairJobStatus.Cancelled)
+            .GroupBy(j => j.CustomerId)
+            .Select(g => new { CustomerId = g.Key, LastVisit = g.Max(x => x.CreatedAt) })
+            .Where(x => x.LastVisit < cutoff90)
+            .ToDictionaryAsync(x => x.CustomerId, x => x.LastVisit, ct);
+
+        int eligibleCount = 0, sentCount = 0, noEmailCount = 0, failedCount = 0;
+
+        foreach (var c in customers)
+        {
+            if (!lastVisits.TryGetValue(c.Id, out var lastVisit)) continue;
+            eligibleCount++;
+
+            if (string.IsNullOrWhiteSpace(c.Email))
+            {
+                noEmailCount++;
+                continue;
+            }
+
+            var fullName = $"{c.FirstName} {c.LastName}".Trim();
+            var daysInactive = Math.Max(90, (int)(DateTime.UtcNow - lastVisit).TotalDays);
+            var subject = "We miss you! Free Vehicle Checkup + 10% Off Your Next Service";
+            var html = $@"
+<div style='font-family:Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;'>
+  <div style='background:#15192B;color:#ffffff;padding:18px 24px;'>
+    <h2 style='margin:0;font-size:18px;'>We Miss You at AutoResync!</h2>
+  </div>
+  <div style='padding:24px;color:#0f172a;line-height:1.6;'>
+    <p>Hi <strong>{fullName}</strong>,</p>
+    <p>It has been <strong>{daysInactive} days</strong> since your last visit on {lastVisit:MMMM dd, yyyy}.</p>
+    <div style='background:#fef3c7;border:1px solid #fde68a;border-radius:6px;padding:14px 18px;margin:16px 0;'>
+      <p style='margin:0;font-size:15px;'><strong>We miss you! Bring your vehicle in for a free checkup + 10% off your next repair service.</strong></p>
+    </div>
+    <p style='color:#475569;font-size:13px;'>Reply to this email or drop by any of our branches to book your preventive maintenance checkup.</p>
+  </div>
+</div>";
+
+            var res = await _emailService.SendEmailAsync(c.Email, subject, html, ct);
+            if (res.Sent) sentCount++;
+            else failedCount++;
+
+            _db.Notifications.Add(new Notification
+            {
+                BranchId = c.BranchId,
+                NotificationType = "WinBack90DayEmail",
+                Title = subject,
+                Message = $"90+ day win-back email to {c.Email} (last visit {lastVisit:MMMM dd, yyyy}).",
+                DeliveryStatus = res.Sent ? "Sent" : (res.SkippedNotConfigured ? "Queued (SMTP not configured)" : $"Failed: {res.Error}"),
+                CreatedBy = _ctx.UserId
+            });
+        }
+
+        _db.TenantAuditLogs.Add(new TenantAuditLog
+        {
+            ActorUserId = _ctx.UserId,
+            ActorEmail = _ctx.Email,
+            Action = "Retention.WinBackCampaign",
+            EntityName = "Retention",
+            Details = $"90+ Day Win-Back campaign: {sentCount} sent, {noEmailCount} without email, {failedCount} failed (out of {eligibleCount} inactive customers).",
+            OccurredAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync(ct);
+
+        var summary = eligibleCount == 0
+            ? "No customers are currently inactive for 90+ days."
+            : (!_emailService.IsConfigured
+                ? $"Found {eligibleCount} inactive customer(s) (90+ days). Configure EmailSettings in appsettings.Production.json to deliver emails."
+                : $"Win-back email sent to {sentCount} of {eligibleCount} inactive customer(s) ({noEmailCount} no email, {failedCount} failed).");
+
+        return new EmailCampaignResultDto
+        {
+            CampaignName = "90+ Day Inactive Win-Back",
+            EligibleCount = eligibleCount,
+            SentCount = sentCount,
+            SkippedNoEmailCount = noEmailCount,
+            FailedCount = failedCount,
+            SmtpConfigured = _emailService.IsConfigured,
+            SummaryMessage = summary
         };
     }
 
