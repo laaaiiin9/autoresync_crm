@@ -157,3 +157,60 @@ public sealed class TenantProvisioningResponseDto
     public string InitialOwnerEmail { get; set; } = string.Empty;
     public int AppliedMigrationsCount { get; set; }
 }
+
+public sealed class TenantMigrationExecutionResponseDto
+{
+    public int TenantId { get; set; }
+    public IReadOnlyList<string> AppliedMigrations { get; set; } = Array.Empty<string>();
+    public DateTime ExecutedAtUtc { get; set; }
+}
+
+public sealed class RegisterInstallationRequestDto
+{
+    [Required, MaxLength(150)]
+    public string InstallationId { get; set; } = string.Empty;
+
+    [Required, MaxLength(200)]
+    public string DeviceName { get; set; } = string.Empty;
+
+    [Required, MaxLength(50)]
+    public string AgentVersion { get; set; } = string.Empty;
+}
+
+public sealed class ConfigureTenantCloudDatabaseRequestDto
+{
+    [Required, MaxLength(2000)]
+    public string ConnectionString { get; set; } = string.Empty;
+
+    [Required, MaxLength(128)]
+    public string DatabaseName { get; set; } = string.Empty;
+}
+
+public sealed class InstallationDto
+{
+    public int Id { get; set; }
+    public int TenantId { get; set; }
+    public string InstallationId { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
+    public string AgentVersion { get; set; } = string.Empty;
+    public bool IsActive { get; set; }
+    public DateTime RegisteredAtUtc { get; set; }
+    public DateTime? LastSeenAtUtc { get; set; }
+    public DateTime? LastSyncAtUtc { get; set; }
+    public string? LocalSchemaVersion { get; set; }
+    public DateTime? RevokedAtUtc { get; set; }
+}
+
+public sealed class InstallationHeartbeatRequestDto
+{
+    [Required, MaxLength(150)]
+    public string InstallationId { get; set; } = string.Empty;
+
+    [Required, MaxLength(50)]
+    public string AgentVersion { get; set; } = string.Empty;
+
+    [MaxLength(150)]
+    public string? LocalSchemaVersion { get; set; }
+
+    public DateTime? LastSyncAtUtc { get; set; }
+}

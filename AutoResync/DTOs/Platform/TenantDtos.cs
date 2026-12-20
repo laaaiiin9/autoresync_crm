@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace AutoResync.DTOs.Platform
 {
@@ -68,5 +69,18 @@ namespace AutoResync.DTOs.Platform
         public bool IsProvisioned { get; set; }
         public string InitialOwnerEmail { get; set; }
         public int AppliedMigrationsCount { get; set; }
+    }
+
+    public sealed class ConfigureTenantCloudDatabaseRequestDto
+    {
+        public string ConnectionString { get; set; }
+        public string DatabaseName { get; set; }
+    }
+
+    public sealed class TenantMigrationExecutionResponseDto
+    {
+        public int TenantId { get; set; }
+        public List<string> AppliedMigrations { get; set; } = new List<string>();
+        public DateTime ExecutedAtUtc { get; set; }
     }
 }

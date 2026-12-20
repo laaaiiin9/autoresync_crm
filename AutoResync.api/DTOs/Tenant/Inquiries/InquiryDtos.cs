@@ -6,6 +6,7 @@ namespace AutoResync.api.DTOs.Tenant.Inquiries;
 public sealed class InquiryDto
 {
     public int Id { get; set; }
+    public Guid SyncId { get; set; }
     public int BranchId { get; set; }
     public string BranchName { get; set; } = string.Empty;
     public int? CustomerId { get; set; }
@@ -75,4 +76,18 @@ public sealed class InquiryQueryDto
     public bool IncludeArchived { get; set; }
     public int PageNumber { get; set; } = 1;
     public int PageSize { get; set; } = 10;
+}
+
+public sealed class ConvertInquiryToCustomerRequestDto
+{
+    public Guid? CustomerSyncId { get; set; }
+
+    [MaxLength(50)]
+    public string? CustomerCode { get; set; }
+}
+
+public sealed class ConvertInquiryToCustomerResponseDto
+{
+    public int CustomerId { get; set; }
+    public Guid CustomerSyncId { get; set; }
 }

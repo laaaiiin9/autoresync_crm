@@ -59,5 +59,8 @@ public interface IInquiryService
     Task SoftDeleteAsync(int id, CancellationToken ct = default);
     Task RestoreAsync(int id, CancellationToken ct = default);
     Task<InquiryDto> LogFollowUpAsync(int inquiryId, LogInquiryFollowUpRequestDto request, CancellationToken ct = default);
-    Task<int> ConvertToCustomerAsync(int inquiryId, CancellationToken ct = default);
+    Task<ConvertInquiryToCustomerResponseDto> ConvertToCustomerAsync(
+        int inquiryId,
+        ConvertInquiryToCustomerRequestDto request,
+        CancellationToken ct = default);
 }

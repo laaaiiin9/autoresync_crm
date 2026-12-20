@@ -29,6 +29,23 @@ public sealed class TenantConnectionResolver : ITenantConnectionResolver
 
     public async Task<string> GetConnectionStringAsync(int tenantId, CancellationToken cancellationToken = default)
     {
+        var cloudEndpoint = await _platformDbContext.TenantDatabaseEndpoints
+            .Include(x => x.Tenant)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.TenantId == tenantId
+                    && x.Environment == DatabaseEnvironment.Cloud,
+                cancellationToken);
+
+        if (cloudEndpoint is not null)
+        {
+            if (!cloudEndpoint.IsProvisioned)
+                throw new NotFoundException("Tenant cloud database is not provisioned.");
+            if (cloudEndpoint.Tenant.Status != TenantStatus.Active)
+                throw new ForbiddenException("This company account is not currently active.");
+            return UnprotectConnectionString(cloudEndpoint.EncryptedConnectionString);
+        }
+
         var record = await _platformDbContext.TenantDatabaseConnections
             .Include(x => x.Tenant)
             .AsNoTracking()

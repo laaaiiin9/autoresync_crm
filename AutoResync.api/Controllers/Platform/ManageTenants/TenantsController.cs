@@ -20,17 +20,26 @@ public sealed class TenantsController : ControllerBase
     private readonly ITenantContext _tenantContext;
     private readonly PlatformDbContext _platformDb;
     private readonly ITenantConnectionResolver _connectionResolver;
+    private readonly ITenantDatabaseHealthService _databaseHealthService;
+    private readonly ITenantMigrationStatusService _migrationStatusService;
+    private readonly IInstallationService _installationService;
 
     public TenantsController(
         ITenantManagementService tenantService,
         ITenantContext tenantContext,
         PlatformDbContext platformDb,
-        ITenantConnectionResolver connectionResolver)
+        ITenantConnectionResolver connectionResolver,
+        ITenantDatabaseHealthService databaseHealthService,
+        ITenantMigrationStatusService migrationStatusService,
+        IInstallationService installationService)
     {
         _tenantService = tenantService;
         _tenantContext = tenantContext;
         _platformDb = platformDb;
         _connectionResolver = connectionResolver;
+        _databaseHealthService = databaseHealthService;
+        _migrationStatusService = migrationStatusService;
+        _installationService = installationService;
     }
 
     [HttpGet]
@@ -116,6 +125,84 @@ public sealed class TenantsController : ControllerBase
     {
         var logs = await _tenantService.GetProvisioningLogsAsync(id, cancellationToken);
         return Ok(logs);
+    }
+
+    [HttpGet("{id:int}/database-health")]
+    public async Task<ActionResult<TenantDatabaseHealthResult>> GetDatabaseHealth(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _databaseHealthService.CheckAsync(id, cancellationToken));
+    }
+
+    [HttpGet("{id:int}/migration-status")]
+    public async Task<ActionResult<TenantMigrationStatusResult>> GetMigrationStatus(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _migrationStatusService.GetStatusAsync(id, cancellationToken));
+    }
+
+    [HttpPost("{id:int}/migrate")]
+    public async Task<ActionResult<TenantMigrationExecutionResponseDto>> ApplyMigrations(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _tenantService.ApplyMigrationsAsync(
+            id,
+            _tenantContext.UserId,
+            cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("{id:int}/cloud-database")]
+    public async Task<ActionResult<TenantMigrationExecutionResponseDto>> ConfigureCloudDatabase(
+        int id,
+        [FromBody] ConfigureTenantCloudDatabaseRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _tenantService.ConfigureCloudDatabaseAsync(
+            id,
+            request,
+            _tenantContext.UserId,
+            cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpGet("{id:int}/installations")]
+    public async Task<ActionResult<IReadOnlyList<InstallationDto>>> ListInstallations(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        return Ok(await _installationService.ListAsync(id, cancellationToken));
+    }
+
+    [HttpPost("{id:int}/installations")]
+    public async Task<ActionResult<InstallationDto>> RegisterInstallation(
+        int id,
+        [FromBody] RegisterInstallationRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _installationService.RegisterAsync(
+            id,
+            request,
+            _tenantContext.UserId,
+            cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("{id:int}/installations/{installationId}/revoke")]
+    public async Task<IActionResult> RevokeInstallation(
+        int id,
+        string installationId,
+        CancellationToken cancellationToken)
+    {
+        await _installationService.RevokeAsync(
+            id,
+            installationId,
+            _tenantContext.UserId,
+            cancellationToken);
+        return NoContent();
     }
 
     [HttpGet("{id:int}/owner-account")]

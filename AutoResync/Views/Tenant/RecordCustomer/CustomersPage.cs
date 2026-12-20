@@ -12,6 +12,9 @@ using AutoResync.Helpers.Dialogs;
 using AutoResync.Services.Api;
 using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
+#if NET
+using AutoResync.Services.Local;
+#endif
 
 namespace AutoResync.Views.Tenant.Customers
 {
@@ -21,6 +24,9 @@ namespace AutoResync.Views.Tenant.Customers
         private readonly TenantCrudApiService<CustomerDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
+#if NET
+        private readonly LocalCustomerStore _localStore;
+#endif
         private bool _branchesLoaded;
         private int _currentPage = 1;
         private int _totalPages = 1;
@@ -40,6 +46,9 @@ namespace AutoResync.Views.Tenant.Customers
             _service = new TenantCrudApiService<CustomerDto>(apiClient, "api/customers");
             _lookups = new TenantLookupService(apiClient);
             _notify = notify;
+#if NET
+            _localStore = new LocalCustomerStore();
+#endif
 
             btnAdd.Visible = UserSession.HasPermission("customers.create");
             btnEdit.Visible = UserSession.HasPermission("customers.update");
@@ -72,8 +81,21 @@ namespace AutoResync.Views.Tenant.Customers
                 if (!_branchesLoaded)
                 {
                     _branchesLoaded = true;
-                    try { foreach (LookupItem b in await _lookups.GetBranchesAsync()) cboBranch.Items.Add(b); }
-                    catch { }
+                    try
+                    {
+                        List<LookupItem> branches = await _lookups.GetBranchesAsync();
+#if NET
+                        if (branches.Count == 0)
+                            branches = await LocalBranchStore.GetLookupAsync();
+#endif
+                        foreach (LookupItem b in branches) cboBranch.Items.Add(b);
+                    }
+                    catch
+                    {
+#if NET
+                        foreach (LookupItem b in await LocalBranchStore.GetLookupAsync()) cboBranch.Items.Add(b);
+#endif
+                    }
                 }
 
                 var extra = new Dictionary<string, string>();
@@ -83,7 +105,40 @@ namespace AutoResync.Views.Tenant.Customers
                 if (selBranch != null && !string.IsNullOrWhiteSpace(selBranch.Value)) extra["branchId"] = selBranch.Value;
 
                 string search = (txtSearch.Text ?? string.Empty).Trim();
-                PagedResultDto<CustomerDto> page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+#if NET
+                LookupItem localBranch = cboBranch.SelectedItem as LookupItem;
+                int? localBranchId = localBranch != null && int.TryParse(localBranch.Value, out int parsedBranch)
+                    ? parsedBranch
+                    : (int?)null;
+                PagedResultDto<CustomerDto> localPage = await _localStore.TryGetPagedAsync(
+                    _currentPage,
+                    PageSize,
+                    search,
+                    IncludeArchived,
+                    localBranchId);
+                bool preferLocal = localPage != null && (localPage.TotalCount > 0 || UserSession.IsOfflineMode || (AutoResync.Services.Sync.CloudSyncManager.Current != null && !AutoResync.Services.Sync.CloudSyncManager.Current.IsOnline));
+                if (preferLocal)
+                {
+                    BindLocalCustomers(localPage);
+                    return;
+                }
+#endif
+                PagedResultDto<CustomerDto> page;
+                try
+                {
+                    page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+                }
+                catch (System.Net.Http.HttpRequestException)
+                {
+#if NET
+                    if (localPage != null)
+                    {
+                        BindLocalCustomers(localPage);
+                        return;
+                    }
+#endif
+                    throw;
+                }
                 List<CustomerDto> fetched = page != null && page.Items != null ? page.Items : new List<CustomerDto>();
                 List<CustomerDto> items = ShowArchivedOnly ? fetched.FindAll(x => x.IsDeleted) : fetched;
                 int totalCount = ShowArchivedOnly ? items.Count : (page != null ? page.TotalCount : 0);
@@ -96,6 +151,20 @@ namespace AutoResync.Views.Tenant.Customers
             }
             catch (Exception ex) { ShowError(ex.Message); }
             finally { _isLoading = false; }
+        }
+
+        private void BindLocalCustomers(PagedResultDto<CustomerDto> localPage)
+        {
+            List<CustomerDto> localFetched = localPage.Items ?? new List<CustomerDto>();
+            List<CustomerDto> localItems = ShowArchivedOnly
+                ? localFetched.FindAll(x => x.IsDeleted)
+                : localFetched;
+            int localTotal = ShowArchivedOnly ? localItems.Count : localPage.TotalCount;
+            _totalPages = localPage.TotalPages > 0 ? localPage.TotalPages : 1;
+            dgvCustomers.DataSource = null;
+            dgvCustomers.DataSource = localItems;
+            UpdatePagination(localTotal);
+            UpdateActionButtons();
         }
 
         private void ShowError(string message)
@@ -169,7 +238,22 @@ namespace AutoResync.Views.Tenant.Customers
 
         private async void btnAdd_Click(object sender, EventArgs e)
         {
-            List<LookupItem> branches = await _lookups.GetBranchesAsync();
+            List<LookupItem> branches;
+            try
+            {
+                branches = await _lookups.GetBranchesAsync();
+#if NET
+                if (branches.Count == 0) branches = await LocalBranchStore.GetLookupAsync();
+#endif
+            }
+            catch
+            {
+#if NET
+                branches = await LocalBranchStore.GetLookupAsync();
+#else
+                branches = new List<LookupItem>();
+#endif
+            }
             var fields = new List<ModalFieldSpec>
             {
                 new ModalFieldSpec { Key = "BranchId", Label = "Branch", LookupOptions = branches, Required = true },
@@ -182,6 +266,20 @@ namespace AutoResync.Views.Tenant.Customers
 
             using (var modal = new SimpleFormModal("Add Customer", "Save Customer", fields, async v =>
             {
+#if NET
+                if (await _localStore.CreateAsync(
+                    int.Parse(v["BranchId"]),
+                    "",
+                    v["FirstName"],
+                    v["LastName"],
+                    v["ContactNumber"],
+                    string.IsNullOrWhiteSpace(v["Email"]) ? null : v["Email"],
+                    string.IsNullOrWhiteSpace(v["Address"]) ? null : v["Address"]))
+                {
+                    _notify?.Invoke("Customer saved locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.CreateAsync(new { BranchId = int.Parse(v["BranchId"]), CustomerCode = "", FirstName = v["FirstName"], LastName = v["LastName"], ContactNumber = v["ContactNumber"], Email = string.IsNullOrWhiteSpace(v["Email"]) ? null : v["Email"], Address = string.IsNullOrWhiteSpace(v["Address"]) ? null : v["Address"], IsActive = true });
             }, 520, 560))
             {
@@ -198,7 +296,22 @@ namespace AutoResync.Views.Tenant.Customers
         {
             CustomerDto item = SelectedItem;
             if (item == null) return;
-            List<LookupItem> branches = await _lookups.GetBranchesAsync();
+            List<LookupItem> branches;
+            try
+            {
+                branches = await _lookups.GetBranchesAsync();
+#if NET
+                if (branches.Count == 0) branches = await LocalBranchStore.GetLookupAsync();
+#endif
+            }
+            catch
+            {
+#if NET
+                branches = await LocalBranchStore.GetLookupAsync();
+#else
+                branches = new List<LookupItem>();
+#endif
+            }
             var fields = new List<ModalFieldSpec>
             {
                 new ModalFieldSpec { Key = "BranchId", Label = "Branch", LookupOptions = branches, InitialValue = item.BranchId.ToString(), Required = true },
@@ -211,6 +324,22 @@ namespace AutoResync.Views.Tenant.Customers
 
             using (var modal = new SimpleFormModal("Edit Customer", "Save Changes", fields, async v =>
             {
+#if NET
+                if (await _localStore.UpdateAsync(
+                    item.Id,
+                    int.Parse(v["BranchId"]),
+                    item.CustomerCode,
+                    v["FirstName"],
+                    v["LastName"],
+                    v["ContactNumber"],
+                    string.IsNullOrWhiteSpace(v["Email"]) ? null : v["Email"],
+                    string.IsNullOrWhiteSpace(v["Address"]) ? null : v["Address"],
+                    item.IsActive))
+                {
+                    _notify?.Invoke("Customer updated locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.UpdateAsync(item.Id, new { BranchId = int.Parse(v["BranchId"]), CustomerCode = item.CustomerCode, FirstName = v["FirstName"], LastName = v["LastName"], ContactNumber = v["ContactNumber"], Email = string.IsNullOrWhiteSpace(v["Email"]) ? null : v["Email"], Address = string.IsNullOrWhiteSpace(v["Address"]) ? null : v["Address"], IsActive = item.IsActive });
             }, 520, 560))
             {
@@ -230,7 +359,20 @@ namespace AutoResync.Views.Tenant.Customers
             {
                 if (confirm.ShowDialog(FindForm()) != DialogResult.OK) return;
             }
-            try { await _service.SoftDeleteAsync(item.Id); _notify?.Invoke("Customer archived.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+#if NET
+                if (await _localStore.SoftDeleteAsync(item.Id))
+                {
+                    _notify?.Invoke("Customer archived locally and queued for synchronization.", ToastLevel.Success);
+                    await RefreshDataAsync();
+                    return;
+                }
+#endif
+                await _service.SoftDeleteAsync(item.Id);
+                _notify?.Invoke("Customer archived.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
 
@@ -238,7 +380,20 @@ namespace AutoResync.Views.Tenant.Customers
         {
             CustomerDto item = SelectedItem;
             if (item == null) return;
-            try { await _service.RestoreAsync(item.Id); _notify?.Invoke("Customer restored.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+#if NET
+                if (await _localStore.RestoreAsync(item.Id))
+                {
+                    _notify?.Invoke("Customer restored locally and queued for synchronization.", ToastLevel.Success);
+                    await RefreshDataAsync();
+                    return;
+                }
+#endif
+                await _service.RestoreAsync(item.Id);
+                _notify?.Invoke("Customer restored.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
     }

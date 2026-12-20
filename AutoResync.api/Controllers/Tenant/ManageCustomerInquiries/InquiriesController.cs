@@ -3,6 +3,7 @@ using AutoResync.api.DTOs.Tenant.Inquiries;
 using AutoResync.api.Interfaces.Tenant;
 using AutoResync.domain.Common;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace AutoResync.api.Controllers.Tenant.Inquiries;
 
@@ -62,9 +63,15 @@ public sealed class InquiriesController : ControllerBase
 
     [HttpPost("{id:int}/convert-to-customer")]
     [HasPermission(Permissions.CustomersCreate)]
-    public async Task<IActionResult> ConvertToCustomer(int id, CancellationToken ct)
+    public async Task<ActionResult<ConvertInquiryToCustomerResponseDto>> ConvertToCustomer(
+        int id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ConvertInquiryToCustomerRequestDto? request,
+        CancellationToken ct)
     {
-        var customerId = await _service.ConvertToCustomerAsync(id, ct);
-        return Ok(new { customerId });
+        var result = await _service.ConvertToCustomerAsync(
+            id,
+            request ?? new ConvertInquiryToCustomerRequestDto(),
+            ct);
+        return Ok(result);
     }
 }

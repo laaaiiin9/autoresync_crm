@@ -31,6 +31,74 @@ namespace AutoResync.Views.Platform.Tenants
             if (cboStatus.Items.Count > 0) cboStatus.SelectedIndex = 0;
             if (cboRecordScope.Items.Count > 0) cboRecordScope.SelectedIndex = 0;
             ConfigureGridColumns();
+            AddCloudDatabaseButton();
+        }
+
+        private void AddCloudDatabaseButton()
+        {
+            var button = new Button
+            {
+                Text = "Cloud DB",
+                AutoSize = true,
+                Height = 30,
+                Margin = new Padding(0, 8, 8, 0),
+                BackColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand
+            };
+            button.FlatAppearance.BorderColor = Color.FromArgb(224, 230, 237);
+            button.Click += async (s, e) => await ConfigureCloudDatabaseAsync();
+            flpActions.Controls.Add(button);
+        }
+
+        private async Task ConfigureCloudDatabaseAsync()
+        {
+            var item = SelectedItem;
+            if (item == null || _tenantsClient == null) return;
+
+            var fields = new List<ModalFieldSpec>
+            {
+                new ModalFieldSpec
+                {
+                    Key = "DatabaseName",
+                    Label = "Cloud Database Name",
+                    InitialValue = item.CompanyCode + "_Cloud",
+                    Required = true
+                },
+                new ModalFieldSpec
+                {
+                    Key = "ConnectionString",
+                    Label = "Cloud SQL Connection String",
+                    Required = true,
+                    IsMultiline = true
+                }
+            };
+
+            using (var modal = new SimpleFormModal(
+                "Configure Cloud Database - " + item.CompanyName,
+                "Configure and Migrate",
+                fields,
+                async values =>
+                {
+                    await _tenantsClient.ConfigureCloudDatabaseAsync(
+                        item.Id,
+                        new ConfigureTenantCloudDatabaseRequestDto
+                        {
+                            DatabaseName = values["DatabaseName"],
+                            ConnectionString = values["ConnectionString"]
+                        });
+                },
+                700,
+                560))
+            {
+                if (modal.ShowDialog(FindForm()) == DialogResult.OK)
+                {
+                    _notify?.Invoke(
+                        "Cloud database configured and migrated successfully.",
+                        ToastLevel.Success);
+                    await RefreshDataAsync();
+                }
+            }
         }
 
         public TenantListView(TenantsApiClient tenantsClient, Action<string, ToastLevel> notify) : this()

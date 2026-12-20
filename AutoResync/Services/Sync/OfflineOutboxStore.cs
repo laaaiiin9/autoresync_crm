@@ -64,9 +64,6 @@ namespace AutoResync.Services.Sync
         {
             lock (SyncLock)
             {
-                List<PendingSyncMutation> sqlItems = LocalSqlOfflineStore.LoadPendingOutbox(tenantId);
-                if (sqlItems != null) return sqlItems;
-
                 try
                 {
                     string path = GetOutboxPath(tenantId);
@@ -85,8 +82,6 @@ namespace AutoResync.Services.Sync
         {
             lock (SyncLock)
             {
-                if (LocalSqlOfflineStore.SavePendingOutbox(tenantId, items)) return;
-
                 try
                 {
                     string path = GetOutboxPath(tenantId);
@@ -124,8 +119,6 @@ namespace AutoResync.Services.Sync
             if (string.IsNullOrWhiteSpace(relativeUrl) || string.IsNullOrWhiteSpace(jsonBody)) return;
             lock (SyncLock)
             {
-                if (LocalSqlOfflineStore.SaveCachedResponse(tenantId, relativeUrl, jsonBody)) return;
-
                 try
                 {
                     File.WriteAllText(GetCachePath(tenantId, relativeUrl), jsonBody);
@@ -138,9 +131,6 @@ namespace AutoResync.Services.Sync
         {
             lock (SyncLock)
             {
-                string sqlCached = LocalSqlOfflineStore.TryLoadCachedResponse(tenantId, relativeUrl);
-                if (!string.IsNullOrWhiteSpace(sqlCached)) return sqlCached;
-
                 try
                 {
                     string path = GetCachePath(tenantId, relativeUrl);

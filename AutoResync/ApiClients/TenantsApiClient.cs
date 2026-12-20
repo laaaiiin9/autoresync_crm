@@ -83,5 +83,14 @@ namespace AutoResync.ApiClients
                 "api/platform/tenants/" + id + "/recover-owner",
                 request);
         }
+
+        public Task<TenantMigrationExecutionResponseDto> ConfigureCloudDatabaseAsync(
+            int id,
+            ConfigureTenantCloudDatabaseRequestDto request)
+        {
+            return _apiClient.PostJsonAsync<ConfigureTenantCloudDatabaseRequestDto, TenantMigrationExecutionResponseDto>(
+                "api/platform/tenants/" + id + "/cloud-database",
+                request);
+        }
     }
 }

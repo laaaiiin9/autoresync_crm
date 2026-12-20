@@ -9,6 +9,7 @@ using AutoResync.domain.Interfaces.Services;
 using AutoResync.infrastructure.Persistence.Platform.Context;
 using AutoResync.infrastructure.Persistence.Tenant.Context;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 
 namespace AutoResync.api.Services.Platform;
 
@@ -19,19 +20,22 @@ public sealed class TenantManagementService : ITenantManagementService
     private readonly ITenantConnectionResolver _connectionResolver;
     private readonly IAccountDirectoryService _accountDirectoryService;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly ITenantMigrationService _tenantMigrationService;
 
     public TenantManagementService(
         PlatformDbContext platformDbContext,
         ITenantProvisioningService provisioningService,
         ITenantConnectionResolver connectionResolver,
         IAccountDirectoryService accountDirectoryService,
-        IPasswordHasher passwordHasher)
+        IPasswordHasher passwordHasher,
+        ITenantMigrationService tenantMigrationService)
     {
         _platformDbContext = platformDbContext;
         _provisioningService = provisioningService;
         _connectionResolver = connectionResolver;
         _accountDirectoryService = accountDirectoryService;
         _passwordHasher = passwordHasher;
+        _tenantMigrationService = tenantMigrationService;
     }
 
     public async Task<PagedResult<TenantListItemDto>> GetTenantsAsync(
@@ -330,6 +334,131 @@ public sealed class TenantManagementService : ITenantManagementService
             OwnerFullName = $"{owner.FirstName} {owner.LastName}".Trim(),
             CurrentEmail = owner.Email,
             IsLockedOut = owner.LockoutEndsAt.HasValue && owner.LockoutEndsAt.Value > DateTime.UtcNow
+        };
+    }
+
+    public async Task<TenantMigrationExecutionResponseDto> ApplyMigrationsAsync(
+        int tenantId,
+        int? actorUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenant = await _platformDbContext.Tenants
+            .Include(t => t.DatabaseConnection)
+            .FirstOrDefaultAsync(t => t.Id == tenantId, cancellationToken)
+            ?? throw new NotFoundException("Tenant", tenantId);
+
+        if (tenant.DatabaseConnection is null || !tenant.DatabaseConnection.IsProvisioned)
+        {
+            throw new DomainException("Tenant database is not provisioned.");
+        }
+
+        var connectionString = await _connectionResolver
+            .GetConnectionStringAsync(tenantId, cancellationToken);
+        var applied = await _tenantMigrationService
+            .ApplyMigrationsAsync(connectionString, cancellationToken);
+
+        var recordedMigrationIds = await _platformDbContext.TenantSchemaVersions
+            .Where(x => x.TenantId == tenantId)
+            .Select(x => x.MigrationId)
+            .ToHashSetAsync(cancellationToken);
+
+        foreach (var migrationId in applied)
+        {
+            if (recordedMigrationIds.Contains(migrationId))
+            {
+                continue;
+            }
+
+            _platformDbContext.TenantSchemaVersions.Add(new TenantSchemaVersion
+            {
+                TenantId = tenantId,
+                MigrationId = migrationId,
+                AppliedAt = DateTime.UtcNow,
+                IsSuccess = true,
+                Notes = "Applied by authorized platform migration operation.",
+                CreatedBy = actorUserId
+            });
+        }
+
+        tenant.DatabaseConnection.CurrentSchemaVersion = applied.LastOrDefault() ?? string.Empty;
+        tenant.DatabaseConnection.UpdatedBy = actorUserId;
+
+        await AddAuditAsync(
+            actorUserId,
+            "Tenant.MigrationsApplied",
+            tenantId,
+            $"Applied tenant database migrations. Current migration: '{tenant.DatabaseConnection.CurrentSchemaVersion}'.",
+            cancellationToken);
+        await _platformDbContext.SaveChangesAsync(cancellationToken);
+
+        return new TenantMigrationExecutionResponseDto
+        {
+            TenantId = tenantId,
+            AppliedMigrations = applied,
+            ExecutedAtUtc = DateTime.UtcNow
+        };
+    }
+
+    public async Task<TenantMigrationExecutionResponseDto> ConfigureCloudDatabaseAsync(
+        int tenantId,
+        ConfigureTenantCloudDatabaseRequestDto request,
+        int? actorUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenant = await _platformDbContext.Tenants
+            .FirstOrDefaultAsync(t => t.Id == tenantId, cancellationToken)
+            ?? throw new NotFoundException("Tenant", tenantId);
+
+        var builder = new SqlConnectionStringBuilder(request.ConnectionString)
+        {
+            InitialCatalog = request.DatabaseName.Trim()
+        };
+        var plainConnection = builder.ConnectionString;
+
+        var endpoint = await _platformDbContext.TenantDatabaseEndpoints
+            .FirstOrDefaultAsync(
+                x => x.TenantId == tenantId
+                    && x.Environment == AutoResync.domain.Enums.DatabaseEnvironment.Cloud,
+                cancellationToken);
+
+        if (endpoint == null)
+        {
+            endpoint = new TenantDatabaseEndpoint
+            {
+                TenantId = tenantId,
+                Environment = AutoResync.domain.Enums.DatabaseEnvironment.Cloud,
+                CreatedBy = actorUserId
+            };
+            _platformDbContext.TenantDatabaseEndpoints.Add(endpoint);
+        }
+
+        endpoint.DatabaseName = builder.InitialCatalog;
+        endpoint.ServerHost = builder.DataSource;
+        endpoint.EncryptedConnectionString = _connectionResolver.ProtectConnectionString(plainConnection);
+        endpoint.IsProvisioned = false;
+        endpoint.UpdatedBy = actorUserId;
+        await _platformDbContext.SaveChangesAsync(cancellationToken);
+
+        var applied = await _tenantMigrationService
+            .ApplyMigrationsAsync(plainConnection, cancellationToken);
+
+        endpoint.IsProvisioned = true;
+        endpoint.ProvisionedAt = DateTime.UtcNow;
+        endpoint.CurrentSchemaVersion = applied.LastOrDefault() ?? string.Empty;
+        endpoint.UpdatedBy = actorUserId;
+        await AddAuditAsync(
+            actorUserId,
+            "Tenant.CloudDatabaseConfigured",
+            tenantId,
+            $"Configured cloud database '{endpoint.DatabaseName}'.",
+            cancellationToken);
+        await _platformDbContext.SaveChangesAsync(cancellationToken);
+
+        return new TenantMigrationExecutionResponseDto
+        {
+            TenantId = tenantId,
+            AppliedMigrations = applied,
+            ExecutedAtUtc = DateTime.UtcNow
         };
     }
 

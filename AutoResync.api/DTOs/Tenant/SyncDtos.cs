@@ -43,7 +43,61 @@ public sealed class SyncPullResponseDto
     public int VehiclesUpdated { get; set; }
     public int RepairJobsUpdated { get; set; }
     public int PaymentsUpdated { get; set; }
+    public List<CustomerSyncRecordDto> CustomerChanges { get; set; } = new();
+    public List<VehicleSyncRecordDto> VehicleChanges { get; set; } = new();
+    public List<RepairJobSyncRecordDto> RepairJobChanges { get; set; } = new();
     public int TotalChanges => BranchesUpdated + CustomersUpdated + VehiclesUpdated + RepairJobsUpdated + PaymentsUpdated;
+}
+
+public sealed class CustomerSyncRecordDto
+{
+    public Guid SyncId { get; set; }
+    public int BranchId { get; set; }
+    public string CustomerCode { get; set; } = string.Empty;
+    public string FirstName { get; set; } = string.Empty;
+    public string LastName { get; set; } = string.Empty;
+    public string? Email { get; set; }
+    public string ContactNumber { get; set; } = string.Empty;
+    public string? Address { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsDeleted { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+}
+
+public sealed class VehicleSyncRecordDto
+{
+    public Guid SyncId { get; set; }
+    public int CustomerId { get; set; }
+    public Guid CustomerSyncId { get; set; }
+    public string PlateNumber { get; set; } = string.Empty;
+    public string Make { get; set; } = string.Empty;
+    public string Model { get; set; } = string.Empty;
+    public int Year { get; set; }
+    public string VehicleType { get; set; } = string.Empty;
+    public string? Color { get; set; }
+    public string? Vin { get; set; }
+    public int? Mileage { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsDeleted { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+}
+
+public sealed class RepairJobSyncRecordDto
+{
+    public Guid SyncId { get; set; }
+    public int BranchId { get; set; }
+    public Guid CustomerSyncId { get; set; }
+    public Guid VehicleSyncId { get; set; }
+    public string JobNumber { get; set; } = string.Empty;
+    public string ReportedIssue { get; set; } = string.Empty;
+    public string? InspectionNotes { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public decimal EstimatedCost { get; set; }
+    public decimal TotalCost { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public bool IsDeleted { get; set; }
 }
 
 public sealed class SyncStatusSummaryDto

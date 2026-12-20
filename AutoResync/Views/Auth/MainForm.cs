@@ -14,6 +14,9 @@ using AutoResync.Services.Api;
 using AutoResync.Services.Errors;
 using AutoResync.Services.Session;
 using AutoResync.Services.Sync;
+#if NET
+using AutoResync.Services.Local;
+#endif
 using AutoResync.Themes;
 using AutoResync.Views.Platform.AuditLogs;
 using AutoResync.Views.Platform.Dashboard;
@@ -157,6 +160,10 @@ namespace AutoResync.Views.Auth
                 ? "AutoResync - Platform Administration"
                 : string.Format("AutoResync - {0}", UserSession.CompanyName ?? "Automotive Repair CRM");
 
+            // The footer remains hidden for platform administrators. Tenant
+            // users can see connection state and trigger a manual sync.
+            _syncBar.Visible = !UserSession.IsPlatformUser;
+
             sidebarControl.NavigationSelected += SidebarControl_NavigationSelected;
             sidebarControl.LogoutRequested += HandleLogout;
             topHeaderControl.LogoutRequested += HandleLogout;
@@ -189,6 +196,12 @@ namespace AutoResync.Views.Auth
                     : "\u25CF  Offline Mode - Working from local cache";
                 _btnSyncNow.Enabled = !_syncManager.SimulateOffline;
             }
+            else if (!string.IsNullOrWhiteSpace(_syncManager.LastError))
+            {
+                _lblSyncStatus.ForeColor = Theme.Warning;
+                _lblSyncStatus.Text = "\u25CF  Sync error: " + Truncate(_syncManager.LastError, 110);
+                _btnSyncNow.Enabled = true;
+            }
             else if (pending > 0)
             {
                 _lblSyncStatus.ForeColor = Theme.TealDeep;
@@ -201,6 +214,13 @@ namespace AutoResync.Views.Auth
                 _lblSyncStatus.Text = "\u25CF  Cloud Sync: " + _syncManager.LastStatusText;
                 _btnSyncNow.Enabled = true;
             }
+        }
+
+        private static string Truncate(string value, int maxLength)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length <= maxLength)
+                return value;
+            return value.Substring(0, maxLength - 3) + "...";
         }
 
         private async Task HandleSyncNowAsync()
@@ -218,14 +238,16 @@ namespace AutoResync.Views.Auth
         {
             if (_syncManager == null || _syncManager.IsSyncing || _syncManager.SimulateOffline) return;
             bool online = await _syncManager.CheckHealthAsync();
-            if (online && _syncManager.PendingCount > 0)
+            if (!online) return;
+
+            // Pull even when the outbox is empty so changes made on another
+            // device or through the cloud API reach the local database.
+            SyncRunResult res = await _syncManager.SyncNowAsync();
+            if (res.ReplayedCount > 0 || res.CloudChangesPulled > 0)
             {
-                SyncRunResult res = await _syncManager.SyncNowAsync();
                 if (res.ReplayedCount > 0)
-                {
                     ShowToast(res.Message, ToastLevel.Success);
-                    await RefreshActivePageAsync();
-                }
+                await RefreshActivePageAsync();
             }
         }
 
@@ -237,6 +259,12 @@ namespace AutoResync.Views.Auth
         private async void MainForm_Load(object sender, EventArgs e)
         {
             ThemeManager.ApplyTheme(this);
+#if NET
+            if (!UserSession.IsPlatformUser && _apiClient != null)
+            {
+                await LocalDatabaseBootstrapper.InitializeAsync(_apiClient);
+            }
+#endif
 
             if (LicenseManager.UsageMode == LicenseUsageMode.Designtime || DesignMode || _apiClient == null)
             {
@@ -244,6 +272,21 @@ namespace AutoResync.Views.Auth
             }
 
             await InitializeNavigationAsync();
+
+#if NET
+            if (!UserSession.IsPlatformUser && _syncManager != null)
+            {
+                await _syncManager.CheckHealthAsync();
+                if (_syncManager.IsOnline)
+                {
+                    SyncRunResult res = await _syncManager.SyncNowAsync();
+                    if (res.ReplayedCount > 0 || res.CloudChangesPulled > 0)
+                    {
+                        await RefreshActivePageAsync();
+                    }
+                }
+            }
+#endif
         }
 
         private async void SidebarControl_NavigationSelected(string key)

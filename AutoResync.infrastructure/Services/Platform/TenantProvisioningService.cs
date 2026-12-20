@@ -159,7 +159,7 @@ public sealed class TenantProvisioningService : ITenantProvisioningService
     {
         // Step A: Ensure TenantDatabaseConnection exists with encrypted connection string
         // Supports pre-created cloud databases (e.g. MonsterASP Tenant A, B, C) via "TenantDatabasePool",
-        // falling back to dynamic local SQL Server creation ("AutoResync_Tenant_001") when pool is not configured.
+        // falling back to dynamic local SQL Server creation ("AutoResync_Cloud_Tenant_001") when pool is not configured.
         var dbConn = await _platformDbContext.TenantDatabaseConnections
             .FirstOrDefaultAsync(c => c.TenantId == tenant.Id, cancellationToken);
 
@@ -223,7 +223,7 @@ public sealed class TenantProvisioningService : ITenantProvisioningService
             }
             else
             {
-                databaseName = $"AutoResync_Tenant_{tenant.Id:D3}";
+                databaseName = $"AutoResync_Cloud_Tenant_{tenant.Id:D3}";
                 var baseConnection = _configuration.GetConnectionString("TenantProvisioningBase")
                     ?? _configuration.GetConnectionString("PlatformConnection")
                     ?? throw new InvalidOperationException("ConnectionStrings:TenantProvisioningBase is not configured.");

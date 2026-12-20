@@ -23,6 +23,7 @@ public class PlatformDbContext : DbContext
     public DbSet<PlatformUser> PlatformUsers => Set<PlatformUser>();
     public DbSet<AccountDirectory> AccountDirectory => Set<AccountDirectory>();
     public DbSet<TenantDatabaseConnection> TenantDatabaseConnections => Set<TenantDatabaseConnection>();
+    public DbSet<TenantDatabaseEndpoint> TenantDatabaseEndpoints => Set<TenantDatabaseEndpoint>();
     public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
@@ -33,6 +34,7 @@ public class PlatformDbContext : DbContext
     public DbSet<PlatformAuditLog> PlatformAuditLogs => Set<PlatformAuditLog>();
     public DbSet<TenantProvisioningLog> TenantProvisioningLogs => Set<TenantProvisioningLog>();
     public DbSet<TenantSchemaVersion> TenantSchemaVersions => Set<TenantSchemaVersion>();
+    public DbSet<TenantInstallation> TenantInstallations => Set<TenantInstallation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -40,8 +42,10 @@ public class PlatformDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(new TenantConfiguration());
         modelBuilder.ApplyConfiguration(new TenantDatabaseConnectionConfiguration());
+        modelBuilder.ApplyConfiguration(new TenantDatabaseEndpointConfiguration());
         modelBuilder.ApplyConfiguration(new TenantProvisioningLogConfiguration());
         modelBuilder.ApplyConfiguration(new TenantSchemaVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new TenantInstallationConfiguration());
         modelBuilder.ApplyConfiguration(new PlatformUserConfiguration());
         modelBuilder.ApplyConfiguration(new AccountDirectoryConfiguration());
         modelBuilder.ApplyConfiguration(new PlatformSettingConfiguration());

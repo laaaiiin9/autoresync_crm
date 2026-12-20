@@ -4,3 +4,5 @@ GET {{AutoResync.api_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+GET {{AutoResync.api_HostAddress}}/api/platform/tenants/2/database-health

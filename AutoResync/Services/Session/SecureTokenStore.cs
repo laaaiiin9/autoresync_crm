@@ -59,10 +59,6 @@ namespace AutoResync.Services.Session
         {
             if (session == null || string.IsNullOrWhiteSpace(session.Email)) return;
             string hash = HashOfflineCredential(session.Email, password);
-            if (AutoResync.Services.Sync.LocalSqlOfflineStore.SaveOfflineSession(session, hash))
-            {
-                return;
-            }
             try
             {
                 string dir = Path.GetDirectoryName(OfflineProfilesPath);
@@ -91,8 +87,6 @@ namespace AutoResync.Services.Session
         {
             if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password)) return null;
             string expectedHash = HashOfflineCredential(email, password);
-            AuthResponseDto sqlMatch = AutoResync.Services.Sync.LocalSqlOfflineStore.TryOfflineLogin(email, expectedHash);
-            if (sqlMatch != null) return sqlMatch;
 
             try
             {

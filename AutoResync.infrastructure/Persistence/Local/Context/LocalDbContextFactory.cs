@@ -12,7 +12,7 @@ public sealed class LocalDbContextFactory : IDesignTimeDbContextFactory<LocalDbC
     {
         var optionsBuilder = new DbContextOptionsBuilder<LocalDbContext>();
         var connectionString = Environment.GetEnvironmentVariable("AUTORESYNC_LOCAL_CONNECTION")
-            ?? "Data Source=.\\SQLLocal;Initial Catalog=AutoResync_LocalDB;Integrated Security=True;Persist Security Info=False;Pooling=False;MultipleActiveResultSets=True;Encrypt=True;TrustServerCertificate=True;Command Timeout=0";
+            ?? "Data Source=.\\SQLLocal;Initial Catalog=AutoResync_Tenant_001;Integrated Security=True;Persist Security Info=False;Pooling=False;MultipleActiveResultSets=True;Encrypt=True;TrustServerCertificate=True;Command Timeout=0";
 
         optionsBuilder.UseSqlServer(connectionString, sql =>
             sql.MigrationsHistoryTable("__EFMigrationsHistory_Local"));

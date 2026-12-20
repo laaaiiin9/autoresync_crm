@@ -62,6 +62,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPlatformUserRepository, PlatformUserRepository>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<ITenantManagementService, TenantManagementService>();
+        services.AddScoped<IInstallationService, InstallationService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
 
         // Phase 7: Automotive Repair Operational Services

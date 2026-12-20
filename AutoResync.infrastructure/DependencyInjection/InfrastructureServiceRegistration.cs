@@ -7,6 +7,7 @@ using AutoResync.infrastructure.Persistence.Local.Context;
 using AutoResync.infrastructure.Persistence.Platform.Context;
 using AutoResync.infrastructure.Persistence.Tenant.Context;
 using AutoResync.infrastructure.Services.Authentication;
+using AutoResync.infrastructure.Services.Local;
 using AutoResync.infrastructure.Services.Platform;
 using AutoResync.infrastructure.Services.Tenant;
 using Microsoft.EntityFrameworkCore;
@@ -25,8 +26,9 @@ public static class InfrastructureServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var platformConnection = configuration.GetConnectionString("PlatformConnection");
-        var tenantTemplateConnection = configuration.GetConnectionString("TenantTemplateConnection");
+        var platformConnection =
+            configuration.GetConnectionString("MasterConnection")
+            ?? configuration.GetConnectionString("PlatformConnection");
         var localConnection = configuration.GetConnectionString("LocalConnection");
 
         services.AddDbContext<PlatformDbContext>(options =>
@@ -34,12 +36,18 @@ public static class InfrastructureServiceRegistration
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Platform")));
 
         // Dynamically resolves the authenticated tenant's database connection per request.
+        // Never fall back to a shared template database in the API request pipeline:
+        // doing so could expose one tenant's data when tenant resolution fails.
         services.AddDbContext<TenantDbContext>((serviceProvider, options) =>
         {
             var tenantContext = serviceProvider.GetService<ITenantContext>();
-            var connectionString = !string.IsNullOrWhiteSpace(tenantContext?.TenantConnectionString)
-                ? tenantContext.TenantConnectionString
-                : tenantTemplateConnection;
+            var connectionString = tenantContext?.TenantConnectionString;
+
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                throw new InvalidOperationException(
+                    "A validated tenant database connection is required before creating TenantDbContext.");
+            }
 
             options.UseSqlServer(connectionString, sql =>
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Tenant"));
@@ -59,6 +67,9 @@ public static class InfrastructureServiceRegistration
 
         // Phase 4: Tenant Database Provisioning & Migrations
         services.AddScoped<ITenantMigrationService, TenantMigrationService>();
+        services.AddScoped<ILocalDatabaseProvisioningService, LocalDatabaseProvisioningService>();
+        services.AddScoped<ITenantDatabaseHealthService, TenantDatabaseHealthService>();
+        services.AddScoped<ITenantMigrationStatusService, TenantMigrationStatusService>();
         services.AddScoped<ITenantProvisioningService, TenantProvisioningService>();
 
         return services;

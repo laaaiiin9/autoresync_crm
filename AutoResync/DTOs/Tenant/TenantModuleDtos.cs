@@ -87,6 +87,7 @@ namespace AutoResync.DTOs.Tenant
     public sealed class InquiryDto
     {
         public int Id { get; set; }
+        public Guid SyncId { get; set; }
         public int BranchId { get; set; }
         public int? CustomerId { get; set; }
         public string ReferenceNumber { get; set; }

@@ -1,5 +1,8 @@
+using System.Data;
+using System.Text.Json;
 using AutoResync.api.DTOs.Tenant;
 using AutoResync.api.Interfaces.Tenant;
+using AutoResync.domain.Entities.Tenant.Customers;
 using AutoResync.domain.Entities.Tenant.Synchronization;
 using AutoResync.domain.Enums;
 using AutoResync.domain.Exceptions;
@@ -54,9 +57,23 @@ public sealed class SyncService : ISyncService
 
     public async Task<SyncPushResponseDto> PushAsync(SyncPushRequestDto request, CancellationToken ct = default)
     {
+        if (!_tenantContext.TenantId.HasValue)
+        {
+            throw new ForbiddenException("A tenant context is required for synchronization.");
+        }
+
         string node = string.IsNullOrWhiteSpace(request.NodeIdentifier) ? "Desktop-Local" : request.NodeIdentifier.Trim();
         var response = new SyncPushResponseDto { ServerTimestampUtc = DateTime.UtcNow };
         var events = request.Events ?? new List<SyncEventItemDto>();
+
+        if (events.Count > 1000)
+        {
+            throw new DomainException("A synchronization batch cannot contain more than 1000 events.");
+        }
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable,
+            ct);
 
         foreach (var ev in events)
         {
@@ -64,6 +81,48 @@ public sealed class SyncService : ISyncService
             {
                 response.FailedCount++;
                 response.Results.Add(new SyncEventResultDto { EventId = ev.EventId, Status = "Failed", Message = "Missing EventId." });
+                continue;
+            }
+
+            if (ev.EntitySyncId == Guid.Empty)
+            {
+                response.FailedCount++;
+                response.Results.Add(new SyncEventResultDto
+                {
+                    EventId = ev.EventId,
+                    Status = "Failed",
+                    Message = "Missing EntitySyncId."
+                });
+                continue;
+            }
+
+            var operation = string.IsNullOrWhiteSpace(ev.Operation)
+                ? string.Empty
+                : ev.Operation.Trim();
+            if (!IsSupportedOperation(operation))
+            {
+                response.FailedCount++;
+                response.Results.Add(new SyncEventResultDto
+                {
+                    EventId = ev.EventId,
+                    Status = "Failed",
+                    Message = "Unsupported synchronization operation."
+                });
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(ev.EntityName)
+                || ev.EntityName.Trim().Length > 100
+                || string.IsNullOrWhiteSpace(ev.PayloadJson)
+                || !IsValidJson(ev.PayloadJson))
+            {
+                response.FailedCount++;
+                response.Results.Add(new SyncEventResultDto
+                {
+                    EventId = ev.EventId,
+                    Status = "Failed",
+                    Message = "Invalid synchronization entity or payload."
+                });
                 continue;
             }
 
@@ -76,22 +135,63 @@ public sealed class SyncService : ISyncService
                 continue;
             }
 
+            // The current desktop client replays the original tenant API
+            // mutation before posting this synchronization envelope. Preserve
+            // that existing behavior while the agent-based business payload
+            // applier is introduced.
+            var replayedByApi = !string.IsNullOrWhiteSpace(ev.Endpoint);
+            var applyResult = replayedByApi
+                ? SyncApplyResult.AlreadyApplied
+                : await TryApplyBusinessEventAsync(ev, ct);
             var inboxItem = new SyncInbox
             {
                 EventId = ev.EventId,
-                EntityName = string.IsNullOrWhiteSpace(ev.EntityName) ? "Unknown" : ev.EntityName.Trim(),
-                EntitySyncId = ev.EntitySyncId == Guid.Empty ? Guid.NewGuid() : ev.EntitySyncId,
-                Operation = string.IsNullOrWhiteSpace(ev.Operation) ? "Create" : ev.Operation.Trim(),
-                PayloadJson = string.IsNullOrWhiteSpace(ev.PayloadJson) ? "{}" : ev.PayloadJson,
-                Status = SyncStatus.Synced,
+                EntityName = ev.EntityName.Trim(),
+                EntitySyncId = ev.EntitySyncId,
+                Operation = operation,
+                PayloadJson = ev.PayloadJson,
+                Status = applyResult.Status,
                 ReceivedAt = DateTime.UtcNow,
-                AppliedAt = DateTime.UtcNow,
+                AppliedAt = applyResult.Status == SyncStatus.Synced ? DateTime.UtcNow : null,
+                ErrorMessage = applyResult.Error,
                 CreatedBy = _tenantContext.UserId
             };
 
             _db.SyncInbox.Add(inboxItem);
-            response.AcceptedCount++;
-            response.Results.Add(new SyncEventResultDto { EventId = ev.EventId, Status = "Synced", Message = "Recorded in cloud sync inbox." });
+            if (applyResult.Status == SyncStatus.Conflict)
+            {
+                _db.SyncConflicts.Add(new SyncConflict
+                {
+                    EventId = ev.EventId,
+                    EntityName = ev.EntityName.Trim(),
+                    EntitySyncId = ev.EntitySyncId,
+                    LocalPayloadJson = ev.PayloadJson,
+                    CloudPayloadJson = "{}",
+                    ConflictReason = applyResult.Error ?? "Cloud application conflict.",
+                    IsResolved = false,
+                    CreatedBy = _tenantContext.UserId
+                });
+                response.ConflictCount++;
+            }
+            else
+                response.AcceptedCount++;
+
+            response.Results.Add(new SyncEventResultDto
+            {
+                EventId = ev.EventId,
+                Status = applyResult.Status == SyncStatus.Conflict
+                    ? "Conflict"
+                    : applyResult.Status == SyncStatus.Synced
+                        ? "Synced"
+                        : "Accepted",
+                Message = applyResult.Status == SyncStatus.Conflict
+                    ? applyResult.Error
+                    : replayedByApi
+                    ? "Recorded after the cloud API mutation was replayed."
+                    : applyResult.Status == SyncStatus.Synced
+                        ? "Applied to the cloud tenant database."
+                        : "Recorded in cloud sync inbox for processing."
+            });
         }
 
         var meta = await _db.SyncMetadata.FirstOrDefaultAsync(m => m.NodeIdentifier == node, ct);
@@ -107,13 +207,351 @@ public sealed class SyncService : ISyncService
         meta.UpdatedBy = _tenantContext.UserId;
 
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return response;
+    }
+
+    private static bool IsSupportedOperation(string operation) =>
+        operation.Equals("Create", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("Update", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("SoftDelete", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("Restore", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("Archive", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsValidJson(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind is JsonValueKind.Object
+                or JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<SyncApplyResult> TryApplyBusinessEventAsync(
+        SyncEventItemDto ev,
+        CancellationToken cancellationToken)
+    {
+        if (ev.EntityName.Equals("vehicles", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyVehicleEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("repair-jobs", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyRepairJobEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("inquiry-conversions", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyInquiryConversionEventAsync(ev, cancellationToken);
+
+        if (!ev.EntityName.Equals("customers", StringComparison.OrdinalIgnoreCase))
+            return SyncApplyResult.Pending;
+
+        SyncCustomerPayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<SyncCustomerPayload>(ev.PayloadJson);
+        }
+        catch (JsonException)
+        {
+            return SyncApplyResult.Conflict("Customer synchronization payload is invalid.");
+        }
+
+        if (payload is null || payload.SyncId == Guid.Empty || payload.BranchId <= 0)
+            return SyncApplyResult.Conflict("Customer synchronization payload is incomplete.");
+
+        bool branchExists = await _db.Branches
+            .AsNoTracking()
+            .AnyAsync(x => x.Id == payload.BranchId && !x.IsDeleted, cancellationToken);
+        if (!branchExists)
+            return SyncApplyResult.Conflict("The referenced customer branch does not exist.");
+
+        var customer = await _db.Customers
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.SyncId == payload.SyncId, cancellationToken);
+
+        if (ev.Operation.Equals("Create", StringComparison.OrdinalIgnoreCase)
+            && customer is null)
+        {
+            customer = new Customer { SyncId = payload.SyncId };
+            _db.Customers.Add(customer);
+        }
+        else if (customer is null)
+        {
+            return SyncApplyResult.Conflict("The cloud customer record does not exist.");
+        }
+
+        customer.BranchId = payload.BranchId;
+        customer.CustomerCode = payload.CustomerCode?.Trim() ?? string.Empty;
+        customer.FirstName = payload.FirstName?.Trim() ?? string.Empty;
+        customer.LastName = payload.LastName?.Trim() ?? string.Empty;
+        customer.Email = string.IsNullOrWhiteSpace(payload.Email) ? null : payload.Email.Trim();
+        customer.ContactNumber = payload.ContactNumber?.Trim() ?? string.Empty;
+        customer.Address = string.IsNullOrWhiteSpace(payload.Address) ? null : payload.Address.Trim();
+        customer.IsActive = payload.IsActive;
+
+        if (ev.Operation.Equals("SoftDelete", StringComparison.OrdinalIgnoreCase)
+            || ev.Operation.Equals("Archive", StringComparison.OrdinalIgnoreCase))
+        {
+            customer.IsDeleted = true;
+            customer.DeletedAt = DateTime.UtcNow;
+            customer.DeletedBy = _tenantContext.UserId;
+        }
+        else if (ev.Operation.Equals("Restore", StringComparison.OrdinalIgnoreCase))
+        {
+            customer.IsDeleted = false;
+            customer.DeletedAt = null;
+            customer.DeletedBy = null;
+        }
+
+        customer.LastSyncedAt = DateTime.UtcNow;
+        customer.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private sealed class SyncCustomerPayload
+    {
+        public Guid SyncId { get; set; }
+        public int BranchId { get; set; }
+        public string? CustomerCode { get; set; }
+        public string? FirstName { get; set; }
+        public string? LastName { get; set; }
+        public string? Email { get; set; }
+        public string? ContactNumber { get; set; }
+        public string? Address { get; set; }
+        public bool IsActive { get; set; }
+    }
+
+    private async Task<SyncApplyResult> TryApplyInquiryConversionEventAsync(
+        SyncEventItemDto ev,
+        CancellationToken cancellationToken)
+    {
+        InquiryConversionPayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<InquiryConversionPayload>(ev.PayloadJson);
+        }
+        catch (JsonException)
+        {
+            return SyncApplyResult.Conflict("Inquiry conversion synchronization payload is invalid.");
+        }
+
+        if (payload is null
+            || payload.InquirySyncId == Guid.Empty
+            || payload.CustomerSyncId == Guid.Empty)
+        {
+            return SyncApplyResult.Conflict("Inquiry conversion synchronization payload is incomplete.");
+        }
+
+        var inquiry = await _db.CustomerInquiries
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.SyncId == payload.InquirySyncId, cancellationToken);
+        if (inquiry is null)
+            return SyncApplyResult.Conflict("The cloud inquiry does not exist.");
+
+        var customer = await _db.Customers
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.SyncId == payload.CustomerSyncId, cancellationToken);
+        if (customer is null)
+            return SyncApplyResult.Conflict("The cloud customer for this inquiry conversion does not exist.");
+
+        inquiry.CustomerId = customer.Id;
+        inquiry.Status = InquiryStatus.Resolved;
+        inquiry.UpdatedBy = _tenantContext.UserId;
+        inquiry.LastSyncedAt = DateTime.UtcNow;
+        return SyncApplyResult.Applied;
+    }
+
+    private sealed class InquiryConversionPayload
+    {
+        public Guid InquirySyncId { get; set; }
+        public Guid CustomerSyncId { get; set; }
+    }
+
+    private async Task<SyncApplyResult> TryApplyVehicleEventAsync(
+        SyncEventItemDto ev,
+        CancellationToken cancellationToken)
+    {
+        VehicleSyncPayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<VehicleSyncPayload>(ev.PayloadJson);
+        }
+        catch (JsonException)
+        {
+            return SyncApplyResult.Conflict("Vehicle synchronization payload is invalid.");
+        }
+
+        if (payload is null || payload.SyncId == Guid.Empty
+            || (payload.CustomerSyncId == Guid.Empty && payload.CustomerId <= 0))
+            return SyncApplyResult.Conflict("Vehicle synchronization payload is incomplete.");
+
+        var customer = payload.CustomerSyncId != Guid.Empty
+            ? await _db.Customers.FirstOrDefaultAsync(
+                x => x.SyncId == payload.CustomerSyncId && !x.IsDeleted,
+                cancellationToken)
+            : await _db.Customers.FirstOrDefaultAsync(
+                x => x.Id == payload.CustomerId && !x.IsDeleted,
+                cancellationToken);
+        if (customer is null)
+            return SyncApplyResult.Conflict("The referenced vehicle customer does not exist.");
+
+        var vehicle = await _db.Vehicles
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.SyncId == payload.SyncId, cancellationToken);
+
+        if (ev.Operation.Equals("Create", StringComparison.OrdinalIgnoreCase)
+            && vehicle is null)
+        {
+            vehicle = new domain.Entities.Tenant.Vehicles.Vehicle { SyncId = payload.SyncId };
+            _db.Vehicles.Add(vehicle);
+        }
+        else if (vehicle is null)
+        {
+            return SyncApplyResult.Conflict("The cloud vehicle record does not exist.");
+        }
+
+        vehicle.CustomerId = customer.Id;
+        vehicle.PlateNumber = payload.PlateNumber?.Trim() ?? string.Empty;
+        vehicle.Make = payload.Make?.Trim() ?? string.Empty;
+        vehicle.Model = payload.Model?.Trim() ?? string.Empty;
+        vehicle.Year = payload.Year;
+        vehicle.VehicleType = payload.VehicleType?.Trim() ?? "Sedan";
+        vehicle.Color = string.IsNullOrWhiteSpace(payload.Color) ? null : payload.Color.Trim();
+        vehicle.Vin = string.IsNullOrWhiteSpace(payload.Vin) ? null : payload.Vin.Trim();
+        vehicle.Mileage = payload.Mileage;
+        vehicle.IsActive = payload.IsActive;
+
+        if (ev.Operation.Equals("SoftDelete", StringComparison.OrdinalIgnoreCase)
+            || ev.Operation.Equals("Archive", StringComparison.OrdinalIgnoreCase))
+        {
+            vehicle.IsDeleted = true;
+            vehicle.DeletedAt = DateTime.UtcNow;
+            vehicle.DeletedBy = _tenantContext.UserId;
+        }
+        else if (ev.Operation.Equals("Restore", StringComparison.OrdinalIgnoreCase))
+        {
+            vehicle.IsDeleted = false;
+            vehicle.DeletedAt = null;
+            vehicle.DeletedBy = null;
+        }
+
+        vehicle.LastSyncedAt = DateTime.UtcNow;
+        vehicle.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private sealed class VehicleSyncPayload
+    {
+        public Guid SyncId { get; set; }
+        public int CustomerId { get; set; }
+        public Guid CustomerSyncId { get; set; }
+        public string? PlateNumber { get; set; }
+        public string? Make { get; set; }
+        public string? Model { get; set; }
+        public int Year { get; set; }
+        public string? VehicleType { get; set; }
+        public string? Color { get; set; }
+        public string? Vin { get; set; }
+        public int? Mileage { get; set; }
+        public bool IsActive { get; set; }
+    }
+
+    private async Task<SyncApplyResult> TryApplyRepairJobEventAsync(
+        SyncEventItemDto ev,
+        CancellationToken cancellationToken)
+    {
+        RepairJobSyncPayload? payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<RepairJobSyncPayload>(ev.PayloadJson);
+        }
+        catch (JsonException)
+        {
+            return SyncApplyResult.Conflict("Repair-order synchronization payload is invalid.");
+        }
+
+        if (payload is null
+            || payload.SyncId == Guid.Empty
+            || payload.CustomerSyncId == Guid.Empty
+            || payload.VehicleSyncId == Guid.Empty)
+        {
+            return SyncApplyResult.Conflict("Repair-order synchronization payload is incomplete.");
+        }
+
+        var customer = await _db.Customers
+            .FirstOrDefaultAsync(x => x.SyncId == payload.CustomerSyncId && !x.IsDeleted, cancellationToken);
+        var vehicle = await _db.Vehicles
+            .FirstOrDefaultAsync(x => x.SyncId == payload.VehicleSyncId && !x.IsDeleted, cancellationToken);
+        if (customer is null || vehicle is null)
+            return SyncApplyResult.Conflict("Repair-order customer or vehicle does not exist.");
+
+        if (!Enum.TryParse<RepairJobStatus>(payload.Status, true, out var status))
+            return SyncApplyResult.Conflict("Repair-order status is invalid.");
+
+        var job = await _db.RepairJobs
+            .IgnoreQueryFilters()
+            .FirstOrDefaultAsync(x => x.SyncId == payload.SyncId, cancellationToken);
+        if (ev.Operation.Equals("Create", StringComparison.OrdinalIgnoreCase) && job is null)
+        {
+            job = new domain.Entities.Tenant.RepairJobs.RepairJob { SyncId = payload.SyncId };
+            _db.RepairJobs.Add(job);
+        }
+        else if (job is null)
+        {
+            return SyncApplyResult.Conflict("The cloud repair order does not exist.");
+        }
+
+        job.BranchId = payload.BranchId;
+        job.CustomerId = customer.Id;
+        job.VehicleId = vehicle.Id;
+        job.JobNumber = payload.JobNumber?.Trim() ?? string.Empty;
+        job.ReportedIssue = payload.ReportedIssue?.Trim() ?? string.Empty;
+        job.InspectionNotes = string.IsNullOrWhiteSpace(payload.InspectionNotes)
+            ? null
+            : payload.InspectionNotes.Trim();
+        job.Status = status;
+        job.EstimatedCost = payload.EstimatedCost;
+        job.TotalCost = payload.TotalCost;
+        job.StartedAt = payload.StartedAt;
+        job.CompletedAt = payload.CompletedAt;
+        job.IsDeleted = payload.IsDeleted;
+        job.LastSyncedAt = DateTime.UtcNow;
+        job.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private sealed class RepairJobSyncPayload
+    {
+        public Guid SyncId { get; set; }
+        public int BranchId { get; set; }
+        public Guid CustomerSyncId { get; set; }
+        public Guid VehicleSyncId { get; set; }
+        public string? JobNumber { get; set; }
+        public string? ReportedIssue { get; set; }
+        public string? InspectionNotes { get; set; }
+        public string? Status { get; set; }
+        public decimal EstimatedCost { get; set; }
+        public decimal TotalCost { get; set; }
+        public DateTime? StartedAt { get; set; }
+        public DateTime? CompletedAt { get; set; }
+        public bool IsDeleted { get; set; }
+    }
+
+    private sealed record SyncApplyResult(SyncStatus Status, string? Error)
+    {
+        public static SyncApplyResult Applied => new(SyncStatus.Synced, null);
+        public static SyncApplyResult AlreadyApplied => Applied;
+        public static SyncApplyResult Pending => new(SyncStatus.Pending, null);
+        public static SyncApplyResult Conflict(string message) => new(SyncStatus.Conflict, message);
     }
 
     public async Task<SyncPullResponseDto> PullAsync(string nodeIdentifier, DateTime? sinceUtc, CancellationToken ct = default)
     {
         string node = string.IsNullOrWhiteSpace(nodeIdentifier) ? "Desktop-Local" : nodeIdentifier.Trim();
-        DateTime watermark = sinceUtc ?? DateTime.UtcNow.AddDays(-30);
+        // A node with no saved checkpoint needs a full initial snapshot.
+        // Using a fixed floor avoids SQL Server datetime underflow and keeps
+        // pre-existing cloud records from being skipped after a clean reset.
+        DateTime watermark = sinceUtc ?? new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         DateTime now = DateTime.UtcNow;
 
         int branches = await _db.Branches.IgnoreQueryFilters().AsNoTracking()
@@ -126,6 +564,69 @@ public sealed class SyncService : ISyncService
             .CountAsync(x => (x.UpdatedAt ?? x.CreatedAt) > watermark, ct);
         int payments = await _db.Payments.IgnoreQueryFilters().AsNoTracking()
             .CountAsync(x => (x.UpdatedAt ?? x.CreatedAt) > watermark, ct);
+        var customerChanges = await _db.Customers
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => (x.UpdatedAt ?? x.CreatedAt) > watermark)
+            .Select(x => new CustomerSyncRecordDto
+            {
+                SyncId = x.SyncId,
+                BranchId = x.BranchId,
+                CustomerCode = x.CustomerCode,
+                FirstName = x.FirstName,
+                LastName = x.LastName,
+                Email = x.Email,
+                ContactNumber = x.ContactNumber,
+                Address = x.Address,
+                IsActive = x.IsActive,
+                IsDeleted = x.IsDeleted,
+                UpdatedAt = x.UpdatedAt ?? x.CreatedAt
+            })
+            .ToListAsync(ct);
+        var vehicleChanges = await _db.Vehicles
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => (x.UpdatedAt ?? x.CreatedAt) > watermark)
+            .Select(x => new VehicleSyncRecordDto
+            {
+                SyncId = x.SyncId,
+                CustomerId = x.CustomerId,
+                CustomerSyncId = x.Customer.SyncId,
+                PlateNumber = x.PlateNumber,
+                Make = x.Make,
+                Model = x.Model,
+                Year = x.Year,
+                VehicleType = x.VehicleType,
+                Color = x.Color,
+                Vin = x.Vin,
+                Mileage = x.Mileage,
+                IsActive = x.IsActive,
+                IsDeleted = x.IsDeleted,
+                UpdatedAt = x.UpdatedAt ?? x.CreatedAt
+            })
+            .ToListAsync(ct);
+        var repairJobChanges = await _db.RepairJobs
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => (x.UpdatedAt ?? x.CreatedAt) > watermark)
+            .Select(x => new RepairJobSyncRecordDto
+            {
+                SyncId = x.SyncId,
+                BranchId = x.BranchId,
+                CustomerSyncId = x.Customer.SyncId,
+                VehicleSyncId = x.Vehicle.SyncId,
+                JobNumber = x.JobNumber,
+                ReportedIssue = x.ReportedIssue,
+                InspectionNotes = x.InspectionNotes,
+                Status = x.Status.ToString(),
+                EstimatedCost = x.EstimatedCost,
+                TotalCost = x.TotalCost,
+                StartedAt = x.StartedAt,
+                CompletedAt = x.CompletedAt,
+                UpdatedAt = x.UpdatedAt ?? x.CreatedAt,
+                IsDeleted = x.IsDeleted
+            })
+            .ToListAsync(ct);
 
         var meta = await _db.SyncMetadata.FirstOrDefaultAsync(m => m.NodeIdentifier == node, ct);
         if (meta == null)
@@ -146,7 +647,10 @@ public sealed class SyncService : ISyncService
             CustomersUpdated = customers,
             VehiclesUpdated = vehicles,
             RepairJobsUpdated = jobs,
-            PaymentsUpdated = payments
+            PaymentsUpdated = payments,
+            CustomerChanges = customerChanges,
+            VehicleChanges = vehicleChanges,
+            RepairJobChanges = repairJobChanges
         };
     }
 

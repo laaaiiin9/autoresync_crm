@@ -12,6 +12,9 @@ using AutoResync.Helpers.Dialogs;
 using AutoResync.Services.Api;
 using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
+#if NET
+using AutoResync.Services.Local;
+#endif
 
 namespace AutoResync.Views.Tenant.Vehicles
 {
@@ -21,6 +24,10 @@ namespace AutoResync.Views.Tenant.Vehicles
         private readonly TenantCrudApiService<VehicleDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
+#if NET
+        private readonly LocalVehicleStore _localStore;
+        private readonly LocalCustomerStore _localCustomers;
+#endif
         private bool _branchesLoaded;
         private int _currentPage = 1;
         private int _totalPages = 1;
@@ -40,6 +47,10 @@ namespace AutoResync.Views.Tenant.Vehicles
             _service = new TenantCrudApiService<VehicleDto>(apiClient, "api/vehicles");
             _lookups = new TenantLookupService(apiClient);
             _notify = notify;
+#if NET
+            _localStore = new LocalVehicleStore();
+            _localCustomers = new LocalCustomerStore();
+#endif
 
             btnAdd.Visible = UserSession.HasPermission("vehicles.create");
             btnEdit.Visible = UserSession.HasPermission("vehicles.update");
@@ -66,8 +77,21 @@ namespace AutoResync.Views.Tenant.Vehicles
                 if (!_branchesLoaded)
                 {
                     _branchesLoaded = true;
-                    try { foreach (LookupItem b in await _lookups.GetBranchesAsync()) cboBranch.Items.Add(b); }
-                    catch { }
+                    try
+                    {
+                        List<LookupItem> branches = await _lookups.GetBranchesAsync();
+#if NET
+                        if (branches.Count == 0)
+                            branches = await LocalBranchStore.GetLookupAsync();
+#endif
+                        foreach (LookupItem b in branches) cboBranch.Items.Add(b);
+                    }
+                    catch
+                    {
+#if NET
+                        foreach (LookupItem b in await LocalBranchStore.GetLookupAsync()) cboBranch.Items.Add(b);
+#endif
+                    }
                 }
 
                 var extra = new Dictionary<string, string>();
@@ -76,7 +100,37 @@ namespace AutoResync.Views.Tenant.Vehicles
                 if (selBranch != null && !string.IsNullOrWhiteSpace(selBranch.Value)) extra["branchId"] = selBranch.Value;
 
                 string search = (txtSearch.Text ?? string.Empty).Trim();
-                PagedResultDto<VehicleDto> page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+#if NET
+                LookupItem localBranch = cboBranch.SelectedItem as LookupItem;
+                int? localBranchId = localBranch != null && int.TryParse(localBranch.Value, out int parsedBranch)
+                    ? parsedBranch
+                    : (int?)null;
+                string localType = cboType.SelectedIndex > 0 ? cboType.SelectedItem.ToString() : null;
+                PagedResultDto<VehicleDto> localPage = await _localStore.TryGetPagedAsync(
+                    _currentPage, PageSize, search, IncludeArchived, localBranchId, localType);
+                bool preferLocal = localPage != null && (localPage.TotalCount > 0 || UserSession.IsOfflineMode || (AutoResync.Services.Sync.CloudSyncManager.Current != null && !AutoResync.Services.Sync.CloudSyncManager.Current.IsOnline));
+                if (preferLocal)
+                {
+                    BindLocalVehicles(localPage);
+                    return;
+                }
+#endif
+                PagedResultDto<VehicleDto> page;
+                try
+                {
+                    page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+                }
+                catch (System.Net.Http.HttpRequestException)
+                {
+#if NET
+                    if (localPage != null)
+                    {
+                        BindLocalVehicles(localPage);
+                        return;
+                    }
+#endif
+                    throw;
+                }
                 List<VehicleDto> fetched = page != null && page.Items != null ? page.Items : new List<VehicleDto>();
                 List<VehicleDto> items = ShowArchivedOnly ? fetched.FindAll(x => x.IsDeleted) : fetched;
                 int totalCount = ShowArchivedOnly ? items.Count : (page != null ? page.TotalCount : 0);
@@ -89,6 +143,20 @@ namespace AutoResync.Views.Tenant.Vehicles
             }
             catch (Exception ex) { ShowError(ex.Message); }
             finally { _isLoading = false; }
+        }
+
+        private void BindLocalVehicles(PagedResultDto<VehicleDto> localPage)
+        {
+            List<VehicleDto> localFetched = localPage.Items ?? new List<VehicleDto>();
+            List<VehicleDto> localItems = ShowArchivedOnly
+                ? localFetched.FindAll(x => x.IsDeleted)
+                : localFetched;
+            int localTotal = ShowArchivedOnly ? localItems.Count : localPage.TotalCount;
+            _totalPages = localPage.TotalPages > 0 ? localPage.TotalPages : 1;
+            dgvVehicles.DataSource = null;
+            dgvVehicles.DataSource = localItems;
+            UpdatePagination(localTotal);
+            UpdateActionButtons();
         }
 
         private void ShowError(string message)
@@ -151,7 +219,19 @@ namespace AutoResync.Views.Tenant.Vehicles
 
         private async void btnAdd_Click(object sender, EventArgs e)
         {
-            List<LookupItem> customers = await _lookups.GetCustomersAsync();
+            List<LookupItem> customers;
+            try
+            {
+                customers = await _lookups.GetCustomersAsync();
+            }
+            catch
+            {
+#if NET
+                customers = await _localCustomers.GetLookupAsync();
+#else
+                customers = new List<LookupItem>();
+#endif
+            }
             if (customers.Count == 0) { _notify?.Invoke("Please add a customer first before registering a vehicle.", ToastLevel.Warning); return; }
 
             var fields = new List<ModalFieldSpec>
@@ -167,6 +247,15 @@ namespace AutoResync.Views.Tenant.Vehicles
 
             using (var modal = new SimpleFormModal("Register Vehicle", "Save Vehicle", fields, async v =>
             {
+#if NET
+                if (await _localStore.CreateAsync(
+                    int.Parse(v["CustomerId"]), v["PlateNumber"], v["Make"], v["Model"],
+                    int.Parse(v["Year"]), v["VehicleType"], v["Color"]))
+                {
+                    _notify?.Invoke("Vehicle saved locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.CreateAsync(new { CustomerId = int.Parse(v["CustomerId"]), PlateNumber = v["PlateNumber"], Make = v["Make"], Model = v["Model"], Year = int.Parse(v["Year"]), VehicleType = v["VehicleType"], Color = string.IsNullOrWhiteSpace(v["Color"]) ? null : v["Color"], IsActive = true });
             }, 480, 540))
             {
@@ -183,7 +272,19 @@ namespace AutoResync.Views.Tenant.Vehicles
         {
             VehicleDto item = SelectedItem;
             if (item == null) return;
-            List<LookupItem> customers = await _lookups.GetCustomersAsync();
+            List<LookupItem> customers;
+            try
+            {
+                customers = await _lookups.GetCustomersAsync();
+            }
+            catch
+            {
+#if NET
+                customers = await _localCustomers.GetLookupAsync();
+#else
+                customers = new List<LookupItem>();
+#endif
+            }
             var fields = new List<ModalFieldSpec>
             {
                 new ModalFieldSpec { Key = "CustomerId", Label = "Customer", LookupOptions = customers, InitialValue = item.CustomerId.ToString(), Required = true },
@@ -197,6 +298,15 @@ namespace AutoResync.Views.Tenant.Vehicles
 
             using (var modal = new SimpleFormModal("Edit Vehicle", "Save Changes", fields, async v =>
             {
+#if NET
+                if (await _localStore.UpdateAsync(
+                    item.Id, int.Parse(v["CustomerId"]), v["PlateNumber"], v["Make"],
+                    v["Model"], int.Parse(v["Year"]), v["VehicleType"], v["Color"], item.IsActive))
+                {
+                    _notify?.Invoke("Vehicle updated locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.UpdateAsync(item.Id, new { CustomerId = int.Parse(v["CustomerId"]), PlateNumber = v["PlateNumber"], Make = v["Make"], Model = v["Model"], Year = int.Parse(v["Year"]), VehicleType = v["VehicleType"], Color = string.IsNullOrWhiteSpace(v["Color"]) ? null : v["Color"], IsActive = item.IsActive });
             }, 480, 540))
             {
@@ -216,7 +326,20 @@ namespace AutoResync.Views.Tenant.Vehicles
             {
                 if (confirm.ShowDialog(FindForm()) != DialogResult.OK) return;
             }
-            try { await _service.SoftDeleteAsync(item.Id); _notify?.Invoke("Vehicle archived.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+#if NET
+                if (await _localStore.SoftDeleteAsync(item.Id))
+                {
+                    _notify?.Invoke("Vehicle archived locally and queued for synchronization.", ToastLevel.Success);
+                    await RefreshDataAsync();
+                    return;
+                }
+#endif
+                await _service.SoftDeleteAsync(item.Id);
+                _notify?.Invoke("Vehicle archived.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
 
@@ -224,7 +347,20 @@ namespace AutoResync.Views.Tenant.Vehicles
         {
             VehicleDto item = SelectedItem;
             if (item == null) return;
-            try { await _service.RestoreAsync(item.Id); _notify?.Invoke("Vehicle restored.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+#if NET
+                if (await _localStore.RestoreAsync(item.Id))
+                {
+                    _notify?.Invoke("Vehicle restored locally and queued for synchronization.", ToastLevel.Success);
+                    await RefreshDataAsync();
+                    return;
+                }
+#endif
+                await _service.RestoreAsync(item.Id);
+                _notify?.Invoke("Vehicle restored.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
     }

@@ -1210,6 +1210,28 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ApprovalRemarks")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ApprovalStatus")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedByName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BiBasis")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("BiFinding")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -1229,6 +1251,9 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
                     b.Property<string>("Description")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ExpectedOutcome")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
@@ -1251,6 +1276,9 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("ProposedByName")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid>("SyncId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1259,6 +1287,12 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
 
                     b.Property<int?>("UpdatedBy")
                         .HasColumnType("int");
+
+                    b.Property<DateTime>("ValidFrom")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("datetime2");
 
                     b.HasKey("Id");
 
@@ -1998,6 +2032,28 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ApprovalRemarks")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ApprovalStatus")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ApprovedByName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BiBasis")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("BiFinding")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -2028,6 +2084,9 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<string>("ExpectedOutcome")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -2050,6 +2109,9 @@ namespace AutoResync.infrastructure.Persistence.Local.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("ProposedByName")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<Guid>("SyncId")
                         .HasColumnType("uniqueidentifier");

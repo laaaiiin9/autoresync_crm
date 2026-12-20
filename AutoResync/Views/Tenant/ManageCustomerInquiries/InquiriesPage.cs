@@ -13,6 +13,10 @@ using AutoResync.Services.Api;
 using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
 using AutoResync.Themes;
+#if NET
+using AutoResync.Services.Local;
+using AutoResync.Services.Sync;
+#endif
 
 namespace AutoResync.Views.Tenant.Inquiries
 {
@@ -23,6 +27,9 @@ namespace AutoResync.Views.Tenant.Inquiries
         private readonly TenantCrudApiService<InquiryDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
+#if NET
+        private readonly LocalCustomerStore _localStore;
+#endif
         private bool _branchesLoaded;
         private int _currentPage = 1;
         private int _totalPages = 1;
@@ -44,6 +51,9 @@ namespace AutoResync.Views.Tenant.Inquiries
             _service = new TenantCrudApiService<InquiryDto>(apiClient, "api/inquiries");
             _lookups = new TenantLookupService(apiClient);
             _notify = notify;
+#if NET
+            _localStore = new LocalCustomerStore();
+#endif
 
             btnAdd.Visible = UserSession.HasPermission("inquiries.create");
             btnExistingCustomer.Visible = UserSession.HasPermission("inquiries.create");
@@ -163,10 +173,56 @@ namespace AutoResync.Views.Tenant.Inquiries
 
         private async void btnConvert_Click(object sender, EventArgs e)
         {
-            if (SelectedItem == null || SelectedItem.CustomerId.HasValue) return;
+            InquiryDto item = SelectedItem;
+            if (item == null || item.CustomerId.HasValue) return;
+
+#if NET
             try
             {
-                await _service.PostActionAsync(SelectedItem.Id + "/convert-to-customer");
+                LocalCustomerCreationResult local = await _localStore.ConvertInquiryToCustomerAsync(
+                    item.SyncId,
+                    item.BranchId,
+                    item.ContactName,
+                    item.ContactNumber,
+                    item.ContactEmail,
+                    string.Empty);
+
+                if (local.Succeeded)
+                {
+                    try
+                    {
+                        await _apiClient.PostJsonAsync<object, object>(
+                            "api/inquiries/" + item.Id + "/convert-to-customer",
+                            new
+                            {
+                                CustomerSyncId = local.CustomerSyncId,
+                                CustomerCode = local.CustomerCode
+                            });
+                        _notify?.Invoke(
+                            "Customer saved locally and queued for synchronization.",
+                            ToastLevel.Success);
+                    }
+                    catch (Exception apiEx)
+                    {
+                        _notify?.Invoke(
+                            "Customer saved locally. Cloud conversion is queued and will retry when online. " + apiEx.Message,
+                            ToastLevel.Warning);
+                    }
+
+                    CloudSyncManager.Current?.NotifyOutboxChanged();
+                    await RefreshDataAsync();
+                    return;
+                }
+            }
+            catch
+            {
+                // Fall back to the existing API-only conversion.
+            }
+#endif
+
+            try
+            {
+                await _service.PostActionAsync(item.Id + "/convert-to-customer");
                 _notify?.Invoke("Inquiry converted into a customer and marked Resolved.", ToastLevel.Success);
                 await RefreshDataAsync();
             }

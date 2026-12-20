@@ -139,7 +139,9 @@ namespace AutoResync.Services.Api
                 string cached = OfflineOutboxStore.TryLoadCachedResponse(UserSession.TenantId, url);
                 if (!string.IsNullOrWhiteSpace(cached))
                     return JsonSerializer.Deserialize<TResponse>(cached, _jsonOptions);
-                throw new HttpRequestException("Offline mode is active and no cached data is available for this view yet.");
+                throw new ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    "Offline mode is active and this view has not been cached yet. Connect to the internet once to load it.");
             }
 
             try
@@ -164,7 +166,10 @@ namespace AutoResync.Services.Api
                     CloudSyncManager.Current?.NotifyOutboxChanged();
                     return JsonSerializer.Deserialize<TResponse>(cached, _jsonOptions);
                 }
-                throw;
+                CloudSyncManager.Current?.NotifyOutboxChanged();
+                throw new ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    "Server is unreachable (offline) and this view has not been cached yet. Connect to the internet once to load it.");
             }
         }
 

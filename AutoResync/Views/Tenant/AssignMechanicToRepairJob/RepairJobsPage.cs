@@ -16,6 +16,9 @@ using AutoResync.Helpers.Dialogs;
 using AutoResync.Services.Api;
 using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
+#if NET
+using AutoResync.Services.Local;
+#endif
 using AutoResync.Themes;
 
 namespace AutoResync.Views.Tenant.RepairJobs
@@ -27,6 +30,9 @@ namespace AutoResync.Views.Tenant.RepairJobs
         private readonly TenantCrudApiService<RepairJobDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
+#if NET
+        private readonly LocalRepairJobStore _localStore;
+#endif
         private bool _filtersLoaded;
         private int _currentPage = 1;
         private int _totalPages = 1;
@@ -51,6 +57,9 @@ namespace AutoResync.Views.Tenant.RepairJobs
             _service = new TenantCrudApiService<RepairJobDto>(apiClient, "api/repair-jobs");
             _lookups = new TenantLookupService(apiClient);
             _notify = notify;
+#if NET
+            _localStore = new LocalRepairJobStore();
+#endif
 
             btnAdd.Visible = UserSession.HasPermission("repairjobs.create");
             btnEdit.Visible = UserSession.HasPermission("repairjobs.update");
@@ -122,7 +131,36 @@ namespace AutoResync.Views.Tenant.RepairJobs
                 if (selectedMechanic != null && !string.IsNullOrWhiteSpace(selectedMechanic.Value)) extra["mechanicEmployeeId"] = selectedMechanic.Value;
 
                 string search = (txtSearch.Text ?? string.Empty).Trim();
-                PagedResultDto<RepairJobDto> page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+#if NET
+                LookupItem localBranch = cboBranch.SelectedItem as LookupItem;
+                int? localBranchId = localBranch != null && int.TryParse(localBranch.Value, out int parsedBranch)
+                    ? parsedBranch
+                    : (int?)null;
+                PagedResultDto<RepairJobDto> localPage = await _localStore.TryGetPagedAsync(
+                    _currentPage, PageSize, search, IncludeArchived, localBranchId);
+                bool preferLocal = localPage != null && (localPage.TotalCount > 0 || UserSession.IsOfflineMode || (AutoResync.Services.Sync.CloudSyncManager.Current != null && !AutoResync.Services.Sync.CloudSyncManager.Current.IsOnline));
+                if (preferLocal)
+                {
+                    BindLocalRepairJobs(localPage);
+                    return;
+                }
+#endif
+                PagedResultDto<RepairJobDto> page;
+                try
+                {
+                    page = await _service.GetPagedAsync(_currentPage, PageSize, search, IncludeArchived, extra);
+                }
+                catch (System.Net.Http.HttpRequestException)
+                {
+#if NET
+                    if (localPage != null)
+                    {
+                        BindLocalRepairJobs(localPage);
+                        return;
+                    }
+#endif
+                    throw;
+                }
                 List<RepairJobDto> fetched = page != null && page.Items != null ? page.Items : new List<RepairJobDto>();
                 List<RepairJobDto> items = ShowArchivedOnly ? fetched.FindAll(x => x.IsDeleted) : fetched;
                 int totalCount = ShowArchivedOnly ? items.Count : (page != null ? page.TotalCount : 0);
@@ -135,6 +173,20 @@ namespace AutoResync.Views.Tenant.RepairJobs
             }
             catch (Exception ex) { ShowError(ex.Message); }
             finally { _isLoading = false; }
+        }
+
+        private void BindLocalRepairJobs(PagedResultDto<RepairJobDto> localPage)
+        {
+            List<RepairJobDto> localFetched = localPage.Items ?? new List<RepairJobDto>();
+            List<RepairJobDto> localItems = ShowArchivedOnly
+                ? localFetched.FindAll(x => x.IsDeleted)
+                : localFetched;
+            int localTotal = ShowArchivedOnly ? localItems.Count : localPage.TotalCount;
+            _totalPages = localPage.TotalPages > 0 ? localPage.TotalPages : 1;
+            dgvRepairJobs.DataSource = null;
+            dgvRepairJobs.DataSource = localItems;
+            UpdatePagination(localTotal);
+            UpdateActionButtons();
         }
 
         private async Task RefreshMechanicPerformanceAsync()
@@ -300,6 +352,19 @@ namespace AutoResync.Views.Tenant.RepairJobs
 
             using (var modal = new SimpleFormModal("Create Repair Job", "Create Job", fields, async v =>
             {
+#if NET
+                if (await _localStore.CreateAsync(
+                    int.Parse(v["BranchId"]),
+                    int.Parse(v["CustomerId"]),
+                    int.Parse(v["VehicleId"]),
+                    v["ReportedIssue"],
+                    v["InspectionNotes"],
+                    decimal.Parse(v["EstimatedCost"])))
+                {
+                    _notify?.Invoke("Repair job saved locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.CreateAsync(new { BranchId = int.Parse(v["BranchId"]), CustomerId = int.Parse(v["CustomerId"]), VehicleId = int.Parse(v["VehicleId"]), ReportedIssue = v["ReportedIssue"], InspectionNotes = string.IsNullOrWhiteSpace(v["InspectionNotes"]) ? null : v["InspectionNotes"], EstimatedCost = decimal.Parse(v["EstimatedCost"]) });
             }, 520, 560))
             {
@@ -325,6 +390,17 @@ namespace AutoResync.Views.Tenant.RepairJobs
 
             using (var modal = new SimpleFormModal("Edit Repair Job - " + item.JobNumber, "Save Changes", fields, async v =>
             {
+#if NET
+                if (await _localStore.UpdateAsync(
+                    item.Id,
+                    v["ReportedIssue"],
+                    v["InspectionNotes"],
+                    decimal.Parse(v["EstimatedCost"])))
+                {
+                    _notify?.Invoke("Repair job updated locally and queued for synchronization.", ToastLevel.Success);
+                    return;
+                }
+#endif
                 await _service.UpdateAsync(item.Id, new { ReportedIssue = v["ReportedIssue"], InspectionNotes = string.IsNullOrWhiteSpace(v["InspectionNotes"]) ? null : v["InspectionNotes"], EstimatedCost = decimal.Parse(v["EstimatedCost"]) });
             }, 500, 440))
             {

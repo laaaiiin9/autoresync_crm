@@ -198,42 +198,93 @@ public sealed class InquiryService : IInquiryService
         return await GetByIdAsync(inquiry.Id, ct);
     }
 
-    public async Task<int> ConvertToCustomerAsync(int inquiryId, CancellationToken ct = default)
+    public async Task<ConvertInquiryToCustomerResponseDto> ConvertToCustomerAsync(
+        int inquiryId,
+        ConvertInquiryToCustomerRequestDto request,
+        CancellationToken ct = default)
     {
         var inquiry = await _db.CustomerInquiries.FirstOrDefaultAsync(i => i.Id == inquiryId, ct)
             ?? throw new NotFoundException(nameof(CustomerInquiry), inquiryId);
 
+        Guid? requestedSyncId = request.CustomerSyncId;
+        if (requestedSyncId == Guid.Empty) requestedSyncId = null;
+
         if (inquiry.CustomerId.HasValue)
         {
+            var existingCustomer = await _db.Customers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == inquiry.CustomerId.Value, ct);
+
+            if (existingCustomer != null
+                && (!requestedSyncId.HasValue || existingCustomer.SyncId == requestedSyncId.Value))
+            {
+                return new ConvertInquiryToCustomerResponseDto
+                {
+                    CustomerId = existingCustomer.Id,
+                    CustomerSyncId = existingCustomer.SyncId
+                };
+            }
+
             throw new ConflictException("This inquiry has already been converted to a customer.");
         }
 
-        var parts = inquiry.ContactName.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-        var customer = new Customer
-        {
-            BranchId = inquiry.BranchId,
-            CustomerCode = $"CUST-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}",
-            FirstName = parts.Length > 0 ? parts[0] : inquiry.ContactName,
-            LastName = parts.Length > 1 ? parts[1] : "-",
-            Email = inquiry.ContactEmail,
-            ContactNumber = inquiry.ContactNumber,
-            IsActive = true,
-            CreatedBy = _tenantContext.UserId
-        };
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
 
-        _db.Customers.Add(customer);
+        Customer? customer = null;
+        if (requestedSyncId.HasValue)
+        {
+            customer = await _db.Customers
+                .IgnoreQueryFilters()
+                .FirstOrDefaultAsync(c => c.SyncId == requestedSyncId.Value, ct);
+        }
+
+        var parts = inquiry.ContactName.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        if (customer == null)
+        {
+            customer = new Customer
+            {
+                SyncId = requestedSyncId ?? Guid.NewGuid(),
+                CreatedBy = _tenantContext.UserId
+            };
+            _db.Customers.Add(customer);
+        }
+
+        customer.BranchId = inquiry.BranchId;
+        customer.CustomerCode = string.IsNullOrWhiteSpace(request.CustomerCode)
+            ? (string.IsNullOrWhiteSpace(customer.CustomerCode)
+                ? $"CUST-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}"
+                : customer.CustomerCode)
+            : request.CustomerCode.Trim();
+        customer.FirstName = parts.Length > 0 ? parts[0] : inquiry.ContactName;
+        customer.LastName = parts.Length > 1 ? parts[1] : "-";
+        customer.Email = inquiry.ContactEmail;
+        customer.ContactNumber = inquiry.ContactNumber;
+        customer.IsActive = true;
+        customer.UpdatedBy = _tenantContext.UserId;
+        customer.LastSyncedAt = DateTime.UtcNow;
+
         await _db.SaveChangesAsync(ct);
 
         inquiry.CustomerId = customer.Id;
         inquiry.Status = InquiryStatus.Resolved;
+        inquiry.UpdatedBy = _tenantContext.UserId;
+        inquiry.LastSyncedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
 
-        return customer.Id;
+        await transaction.CommitAsync(ct);
+
+        return new ConvertInquiryToCustomerResponseDto
+        {
+            CustomerId = customer.Id,
+            CustomerSyncId = customer.SyncId
+        };
     }
 
     private static InquiryDto Map(CustomerInquiry i) => new()
     {
         Id = i.Id,
+        SyncId = i.SyncId,
         BranchId = i.BranchId,
         BranchName = i.Branch?.Name ?? string.Empty,
         CustomerId = i.CustomerId,
