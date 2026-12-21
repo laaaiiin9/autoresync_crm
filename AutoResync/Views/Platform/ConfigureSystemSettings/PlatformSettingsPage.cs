@@ -14,7 +14,7 @@ namespace AutoResync.Views.Platform.AuditLogs
 {
     public partial class PlatformSettingsPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<PlatformSettingDto> _service;
         private readonly Action<string, ToastLevel> _notify;
         private List<PlatformSettingDto> _currentItems = new List<PlatformSettingDto>();

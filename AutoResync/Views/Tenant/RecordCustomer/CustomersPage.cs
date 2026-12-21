@@ -20,7 +20,7 @@ namespace AutoResync.Views.Tenant.Customers
 {
     public partial class CustomersPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<CustomerDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
@@ -35,6 +35,14 @@ namespace AutoResync.Views.Tenant.Customers
         public CustomersPage()
         {
             InitializeComponent();
+            dgvCustomers.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "colCreatedAt",
+                HeaderText = "Created Date",
+                DataPropertyName = "CreatedAt",
+                FillWeight = 95F,
+                ReadOnly = true
+            });
             if (cboRecordScope.Items.Count > 0) cboRecordScope.SelectedIndex = 0;
             if (cboActive.Items.Count > 0) cboActive.SelectedIndex = 0;
             cboBranch.Items.Add(new LookupItem { Value = string.Empty, Label = "All Branches" });

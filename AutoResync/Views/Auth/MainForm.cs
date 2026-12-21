@@ -50,8 +50,10 @@ namespace AutoResync.Views.Auth
         private readonly Panel _syncBar;
         private readonly Label _lblSyncStatus;
         private readonly CheckBox _chkSimulateOffline;
+        private readonly Button _btnSyncMonitor;
         private readonly Button _btnSyncNow;
         private readonly System.Windows.Forms.Timer _syncTimer;
+        private BackgroundSyncWorker _backgroundSyncWorker;
         private string _activeModuleKey;
 
         public bool DidLogout { get; private set; }
@@ -126,9 +128,30 @@ namespace AutoResync.Views.Auth
                 }
             };
 
+            _btnSyncMonitor = new Button
+            {
+                Name = "btnSyncMonitor",
+                Text = "Sync Monitor",
+                Dock = DockStyle.Right,
+                Width = 108
+            };
+            ThemeManager.StyleButton(_btnSyncMonitor);
+            _btnSyncMonitor.Click += (s, e) =>
+            {
+                using (var dlg = new Controls.Modals.SyncMonitorModal(_syncManager))
+                {
+                    dlg.ShowDialog(this);
+                }
+                UpdateSyncBarUi();
+            };
+
+            var monitorSpacer = new Panel { Dock = DockStyle.Right, Width = 8 };
+
             _syncBar.Controls.Add(_lblSyncStatus);
             _syncBar.Controls.Add(_chkSimulateOffline);
             _syncBar.Controls.Add(syncSpacer);
+            _syncBar.Controls.Add(_btnSyncMonitor);
+            _syncBar.Controls.Add(monitorSpacer);
             _syncBar.Controls.Add(_btnSyncNow);
 
             Controls.Add(_busyBar);
@@ -142,6 +165,11 @@ namespace AutoResync.Views.Auth
             {
                 _syncTimer.Stop();
                 _syncTimer.Dispose();
+                if (_backgroundSyncWorker != null)
+                {
+                    _backgroundSyncWorker.Dispose();
+                    _backgroundSyncWorker = null;
+                }
                 if (_syncManager != null) _syncManager.SyncStateChanged -= UpdateSyncBarUi;
             };
         }
@@ -169,7 +197,23 @@ namespace AutoResync.Views.Auth
             topHeaderControl.LogoutRequested += HandleLogout;
             topHeaderControl.Visible = false;
             UpdateSyncBarUi();
-            _syncTimer.Start();
+            if (!UserSession.IsPlatformUser && _syncManager != null)
+            {
+                _backgroundSyncWorker = new BackgroundSyncWorker(_syncManager);
+                _backgroundSyncWorker.SyncCompleted += res =>
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(async () =>
+                        {
+                            if (res.ReplayedCount > 0)
+                                ShowToast(res.Message, ToastLevel.Success);
+                            await RefreshActivePageAsync();
+                        }));
+                    }
+                };
+                _backgroundSyncWorker.Start();
+            }
         }
 
         private void UpdateSyncBarUi()
@@ -256,35 +300,181 @@ namespace AutoResync.Views.Auth
             toastBannerControl.ShowToast(message, level);
         }
 
+        private Panel _pnlLoadingOverlay;
+        private Label _lblLoadingStatus;
+
+        private void ShowStartupLoadingOverlay(string initialMessage)
+        {
+            if (_pnlLoadingOverlay != null && !_pnlLoadingOverlay.IsDisposed)
+            {
+                UpdateStartupLoadingStatus(initialMessage);
+                _pnlLoadingOverlay.Visible = true;
+                _pnlLoadingOverlay.BringToFront();
+                return;
+            }
+
+            _pnlLoadingOverlay = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(245, 247, 250)
+            };
+
+            var card = new Panel
+            {
+                Size = new Size(440, 210),
+                BackColor = Color.White,
+                Padding = new Padding(26, 22, 26, 22)
+            };
+            card.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(Theme.Border))
+                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                using (var bar = new SolidBrush(Color.FromArgb(21, 25, 43)))
+                    e.Graphics.FillRectangle(bar, 0, 0, card.Width, 5);
+            };
+
+            var lblBrand = new Label
+            {
+                Text = "AutoResync",
+                Font = new Font("Segoe UI Semibold", 15f, FontStyle.Bold),
+                ForeColor = Theme.Navy,
+                AutoSize = true,
+                Location = new Point(26, 24)
+            };
+
+            string welcome = string.IsNullOrWhiteSpace(UserSession.FullName)
+                ? "Setting up your workspace..."
+                : "Welcome back, " + UserSession.FullName;
+            var lblWelcome = new Label
+            {
+                Text = welcome,
+                Font = Theme.BodyFont,
+                ForeColor = Theme.TextSecondary,
+                AutoSize = true,
+                Location = new Point(26, 56)
+            };
+
+            var progress = new ProgressBar
+            {
+                Style = ProgressBarStyle.Marquee,
+                MarqueeAnimationSpeed = 28,
+                Location = new Point(26, 98),
+                Size = new Size(388, 12)
+            };
+
+            _lblLoadingStatus = new Label
+            {
+                Text = initialMessage ?? "Preparing your workspace...",
+                Font = Theme.CaptionBoldFont,
+                ForeColor = Theme.TealDeep,
+                AutoSize = false,
+                Location = new Point(26, 124),
+                Size = new Size(388, 44)
+            };
+
+            var lblHint = new Label
+            {
+                Text = "Synchronizing local database for fast offline-ready access.",
+                Font = Theme.CaptionFont,
+                ForeColor = Theme.TextSecondary,
+                AutoSize = true,
+                Location = new Point(26, 174)
+            };
+
+            card.Controls.Add(lblBrand);
+            card.Controls.Add(lblWelcome);
+            card.Controls.Add(progress);
+            card.Controls.Add(_lblLoadingStatus);
+            card.Controls.Add(lblHint);
+
+            _pnlLoadingOverlay.Controls.Add(card);
+            Action centerCard = () =>
+            {
+                if (card.IsDisposed || _pnlLoadingOverlay.IsDisposed) return;
+                card.Left = Math.Max(16, (_pnlLoadingOverlay.ClientSize.Width - card.Width) / 2);
+                card.Top = Math.Max(16, (_pnlLoadingOverlay.ClientSize.Height - card.Height) / 2);
+            };
+            _pnlLoadingOverlay.Resize += (s, e) => centerCard();
+
+            Controls.Add(_pnlLoadingOverlay);
+            _pnlLoadingOverlay.BringToFront();
+            centerCard();
+            Application.DoEvents();
+        }
+
+        private void UpdateStartupLoadingStatus(string message)
+        {
+            if (_lblLoadingStatus == null || _lblLoadingStatus.IsDisposed || string.IsNullOrWhiteSpace(message)) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (_lblLoadingStatus != null && !_lblLoadingStatus.IsDisposed)
+                        _lblLoadingStatus.Text = message;
+                }));
+                return;
+            }
+            _lblLoadingStatus.Text = message;
+        }
+
+        private void HideStartupLoadingOverlay()
+        {
+            if (_pnlLoadingOverlay == null || _pnlLoadingOverlay.IsDisposed) return;
+            Controls.Remove(_pnlLoadingOverlay);
+            _pnlLoadingOverlay.Dispose();
+            _pnlLoadingOverlay = null;
+            _lblLoadingStatus = null;
+        }
+
         private async void MainForm_Load(object sender, EventArgs e)
         {
             ThemeManager.ApplyTheme(this);
-#if NET
-            if (!UserSession.IsPlatformUser && _apiClient != null)
-            {
-                await LocalDatabaseBootstrapper.InitializeAsync(_apiClient);
-            }
-#endif
 
             if (LicenseManager.UsageMode == LicenseUsageMode.Designtime || DesignMode || _apiClient == null)
             {
                 return;
             }
 
-            await InitializeNavigationAsync();
+            ShowStartupLoadingOverlay("Preparing your workspace...");
+
+            try
+            {
+#if NET
+                if (!UserSession.IsPlatformUser)
+                {
+                    await LocalDatabaseBootstrapper.InitializeAsync(
+                        _apiClient,
+                        default,
+                        msg => UpdateStartupLoadingStatus(msg));
+                }
+#endif
+                UpdateStartupLoadingStatus("Loading your dashboard and modules...");
+                await InitializeNavigationAsync();
+            }
+            finally
+            {
+                HideStartupLoadingOverlay();
+            }
 
 #if NET
             if (!UserSession.IsPlatformUser && _syncManager != null)
             {
-                await _syncManager.CheckHealthAsync();
-                if (_syncManager.IsOnline)
+                _ = Task.Run(async () =>
                 {
-                    SyncRunResult res = await _syncManager.SyncNowAsync();
-                    if (res.ReplayedCount > 0 || res.CloudChangesPulled > 0)
+                    try
                     {
-                        await RefreshActivePageAsync();
+                        await _syncManager.CheckHealthAsync();
+                        if (_syncManager.IsOnline)
+                        {
+                            SyncRunResult res = await _syncManager.SyncNowAsync();
+                            if ((res.ReplayedCount > 0 || res.CloudChangesPulled > 0) && !IsDisposed)
+                            {
+                                BeginInvoke((Action)(async () => await RefreshActivePageAsync()));
+                            }
+                        }
                     }
-                }
+                    catch { }
+                });
             }
 #endif
         }

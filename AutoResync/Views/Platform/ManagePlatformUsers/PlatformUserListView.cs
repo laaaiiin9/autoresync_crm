@@ -15,7 +15,7 @@ namespace AutoResync.Views.Platform.PlatformUsers
 {
     public partial class PlatformUserListView : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
 
         private readonly PlatformUsersApiClient _usersClient;
         private readonly Action<string, ToastLevel> _notify;

@@ -65,6 +65,7 @@ namespace AutoResync.DTOs.Tenant
         public string ReturnIndicator { get; set; }
         public bool IsActive { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
         public string StatusDisplay { get { return IsDeleted ? "Archived" : (IsActive ? "Active" : "Archived"); } }
     }
 
@@ -81,6 +82,7 @@ namespace AutoResync.DTOs.Tenant
         public string Color { get; set; }
         public bool IsActive { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
         public string StatusDisplay { get { return IsDeleted ? "Archived" : (IsActive ? "Active" : "Archived"); } }
     }
 
@@ -102,6 +104,7 @@ namespace AutoResync.DTOs.Tenant
         public DateTime? LastFollowedUpAt { get; set; }
         public int FollowUpCount { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
         public string StatusDisplay { get { return IsDeleted ? "Archived" : Status; } }
         public string ConvertedDisplay { get { return CustomerId.HasValue ? "Converted" : "Pending"; } }
         public string FollowUpDisplay
@@ -136,7 +139,20 @@ namespace AutoResync.DTOs.Tenant
         public string AssignedMechanicName { get; set; }
         public string AssignedMechanicPerformance { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public List<RepairJobServiceItemDto> Services { get; set; } = new List<RepairJobServiceItemDto>();
         public string StatusDisplay { get { return IsDeleted ? "Archived" : Status; } }
+    }
+
+    public sealed class RepairJobServiceItemDto
+    {
+        public int Id { get; set; }
+        public string ServiceCategory { get; set; }
+        public string ServiceName { get; set; }
+        public int Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
+        public decimal LineTotal { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
 
     public sealed class MechanicWorkloadDetailDto
@@ -285,6 +301,7 @@ namespace AutoResync.DTOs.Tenant
         public string Status { get; set; }
         public string ResolutionNotes { get; set; }
         public bool IsDeleted { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
 
     public sealed class LoyaltyProgramDto

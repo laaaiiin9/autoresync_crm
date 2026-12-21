@@ -32,6 +32,7 @@ public sealed class RepairJobService : IRepairJobService
         q = q.Include(r => r.Branch)
              .Include(r => r.Customer)
              .Include(r => r.Vehicle)
+             .Include(r => r.Services.Where(s => !s.IsDeleted))
              .Include(r => r.Assignments.Where(a => a.IsCurrent)).ThenInclude(a => a.MechanicEmployee)
              .AsNoTracking();
 
@@ -108,6 +109,7 @@ public sealed class RepairJobService : IRepairJobService
     {
         var entity = await _db.RepairJobs.IgnoreQueryFilters()
             .Include(r => r.Branch).Include(r => r.Customer).Include(r => r.Vehicle)
+            .Include(r => r.Services.Where(s => !s.IsDeleted))
             .Include(r => r.Assignments.Where(a => a.IsCurrent)).ThenInclude(a => a.MechanicEmployee)
             .AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct)
             ?? throw new NotFoundException(nameof(RepairJob), id);
@@ -464,6 +466,24 @@ public sealed class RepairJobService : IRepairJobService
         return result;
     }
 
+    public async Task<IReadOnlyList<RepairJobServiceItemDto>> GetServicesAsync(int repairJobId, CancellationToken ct = default)
+    {
+        return await _db.RepairJobServices.AsNoTracking()
+            .Where(s => !s.IsDeleted && s.RepairJobId == repairJobId)
+            .OrderBy(s => s.CreatedAt)
+            .Select(s => new RepairJobServiceItemDto
+            {
+                Id = s.Id,
+                ServiceCategory = s.ServiceCategory,
+                ServiceName = s.ServiceName,
+                Quantity = s.Quantity,
+                UnitPrice = s.UnitPrice,
+                LineTotal = s.LineTotal,
+                CreatedAt = s.CreatedAt
+            })
+            .ToListAsync(ct);
+    }
+
     private static RepairJobDto Map(RepairJob r, string mechanicPerformance = "-", string? latestRemarks = null) => new()
     {
         Id = r.Id,
@@ -488,6 +508,19 @@ public sealed class RepairJobService : IRepairJobService
         StartedAt = r.StartedAt,
         CompletedAt = r.CompletedAt,
         IsDeleted = r.IsDeleted,
-        CreatedAt = r.CreatedAt
+        CreatedAt = r.CreatedAt,
+        Services = r.Services?
+            .Where(s => !s.IsDeleted)
+            .OrderBy(s => s.CreatedAt)
+            .Select(s => new RepairJobServiceItemDto
+            {
+                Id = s.Id,
+                ServiceCategory = s.ServiceCategory,
+                ServiceName = s.ServiceName,
+                Quantity = s.Quantity,
+                UnitPrice = s.UnitPrice,
+                LineTotal = s.LineTotal,
+                CreatedAt = s.CreatedAt
+            }).ToList() ?? new List<RepairJobServiceItemDto>()
     };
 }

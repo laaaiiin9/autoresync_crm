@@ -155,6 +155,15 @@ public sealed class TenantsController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("{id:int}/cloud-database")]
+    public async Task<ActionResult<TenantCloudDatabaseConfigDto>> GetCloudDatabase(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _tenantService.GetCloudDatabaseConfigAsync(id, cancellationToken);
+        return Ok(result);
+    }
+
     [HttpPost("{id:int}/cloud-database")]
     public async Task<ActionResult<TenantMigrationExecutionResponseDto>> ConfigureCloudDatabase(
         int id,

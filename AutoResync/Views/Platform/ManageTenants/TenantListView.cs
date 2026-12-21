@@ -15,7 +15,7 @@ namespace AutoResync.Views.Platform.Tenants
 {
     public partial class TenantListView : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
 
         private readonly TenantsApiClient _tenantsClient;
         private readonly Action<string, ToastLevel> _notify;
@@ -56,19 +56,47 @@ namespace AutoResync.Views.Platform.Tenants
             var item = SelectedItem;
             if (item == null || _tenantsClient == null) return;
 
+            TenantCloudDatabaseConfigDto existing = null;
+            try
+            {
+                existing = await _tenantsClient.GetCloudDatabaseAsync(item.Id);
+            }
+            catch
+            {
+                // Older API builds without GET cloud-database fall back to blank defaults.
+            }
+
+            bool hasConfig = existing != null && existing.IsConfigured;
+            string statusText = hasConfig
+                ? string.Format("{0}  |  Host: {1}  |  Schema: {2}",
+                    existing.IsProvisioned ? "Provisioned" : "Configured (Pending Migration)",
+                    string.IsNullOrWhiteSpace(existing.ServerHost) ? "-" : existing.ServerHost,
+                    string.IsNullOrWhiteSpace(existing.CurrentSchemaVersion) ? "-" : existing.CurrentSchemaVersion)
+                : "Not configured yet";
+
             var fields = new List<ModalFieldSpec>
             {
                 new ModalFieldSpec
                 {
+                    Key = "Status",
+                    Label = "Current Cloud DB Status",
+                    InitialValue = statusText,
+                    IsReadOnly = true
+                },
+                new ModalFieldSpec
+                {
                     Key = "DatabaseName",
                     Label = "Cloud Database Name",
-                    InitialValue = item.CompanyCode + "_Cloud",
+                    InitialValue = hasConfig && !string.IsNullOrWhiteSpace(existing.DatabaseName)
+                        ? existing.DatabaseName
+                        : item.CompanyCode + "_Cloud",
                     Required = true
                 },
                 new ModalFieldSpec
                 {
                     Key = "ConnectionString",
                     Label = "Cloud SQL Connection String",
+                    InitialValue = hasConfig ? (existing.ConnectionString ?? string.Empty) : string.Empty,
                     Required = true,
                     IsMultiline = true
                 }
@@ -76,7 +104,7 @@ namespace AutoResync.Views.Platform.Tenants
 
             using (var modal = new SimpleFormModal(
                 "Configure Cloud Database - " + item.CompanyName,
-                "Configure and Migrate",
+                hasConfig ? "Update and Migrate" : "Configure and Migrate",
                 fields,
                 async values =>
                 {

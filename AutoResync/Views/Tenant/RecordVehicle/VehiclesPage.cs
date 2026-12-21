@@ -20,7 +20,7 @@ namespace AutoResync.Views.Tenant.Vehicles
 {
     public partial class VehiclesPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<VehicleDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;

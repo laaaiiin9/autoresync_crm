@@ -22,7 +22,7 @@ namespace AutoResync.Views.Tenant.Inquiries
 {
     public partial class InquiriesPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantCrudApiService<InquiryDto> _service;
         private readonly TenantLookupService _lookups;
@@ -34,15 +34,83 @@ namespace AutoResync.Views.Tenant.Inquiries
         private int _currentPage = 1;
         private int _totalPages = 1;
         private bool _isLoading;
+        private TabControl _tabControl;
+        private DataGridView _dgvFollowUps;
+
+        private sealed class FollowUpLogRow
+        {
+            public int InquiryId { get; set; }
+            public string ReferenceNumber { get; set; }
+            public string ContactName { get; set; }
+            public string Subject { get; set; }
+            public string LoggedAt { get; set; }
+            public string Notes { get; set; }
+            public string NextFollowUp { get; set; }
+            public string Status { get; set; }
+        }
 
         public InquiriesPage()
         {
             InitializeComponent();
+            dgvInquiries.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "colCreatedAt",
+                HeaderText = "Created Date",
+                DataPropertyName = "CreatedAt",
+                FillWeight = 95F,
+                ReadOnly = true
+            });
+            SetupTabs();
             if (cboRecordScope.Items.Count > 0) cboRecordScope.SelectedIndex = 0;
             if (cboStatus.Items.Count > 0) cboStatus.SelectedIndex = 0;
             if (cboConverted.Items.Count > 0) cboConverted.SelectedIndex = 0;
             cboBranch.Items.Add(new LookupItem { Value = string.Empty, Label = "All Branches" });
             cboBranch.SelectedIndex = 0;
+        }
+
+        private void SetupTabs()
+        {
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime || DesignMode || _tabControl != null) return;
+
+            _tabControl = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                Font = Theme.BodyFont
+            };
+
+            var tabAll = new TabPage("All Inquiries") { BackColor = Color.FromArgb(245, 247, 250), Padding = new Padding(0, 6, 0, 0) };
+            var tabFollowUps = new TabPage("Follow-Up Logs") { BackColor = Color.FromArgb(245, 247, 250), Padding = new Padding(0, 6, 0, 0) };
+
+            Controls.Remove(dgvInquiries);
+            Controls.Remove(pnlPagination);
+            tabAll.Controls.Add(dgvInquiries);
+            tabAll.Controls.Add(pnlPagination);
+
+            _dgvFollowUps = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                RowHeadersVisible = false,
+                AutoGenerateColumns = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Inquiry Ref", DataPropertyName = "ReferenceNumber", FillWeight = 13 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Customer / Contact", DataPropertyName = "ContactName", FillWeight = 15 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Subject", DataPropertyName = "Subject", FillWeight = 15 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Logged Entry", DataPropertyName = "LoggedAt", FillWeight = 16 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Follow-Up Notes", DataPropertyName = "Notes", FillWeight = 23 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Next Follow-Up", DataPropertyName = "NextFollowUp", FillWeight = 10 });
+            _dgvFollowUps.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", DataPropertyName = "Status", FillWeight = 8 });
+            ThemeManager.StyleDataGridView(_dgvFollowUps);
+            tabFollowUps.Controls.Add(_dgvFollowUps);
+
+            _tabControl.TabPages.Add(tabAll);
+            _tabControl.TabPages.Add(tabFollowUps);
+            Controls.Add(_tabControl);
+            _tabControl.BringToFront();
         }
 
         public InquiriesPage(ApiClient apiClient, Action<string, ToastLevel> notify) : this()
@@ -106,9 +174,80 @@ namespace AutoResync.Views.Tenant.Inquiries
                 dgvInquiries.DataSource = items;
                 UpdatePagination(totalCount);
                 UpdateActionButtons();
+
+                if (_dgvFollowUps != null)
+                {
+                    PagedResultDto<InquiryDto> allForLogs = await _service.GetPagedAsync(1, 200, search, IncludeArchived, extra);
+                    List<InquiryDto> logSource = allForLogs != null && allForLogs.Items != null ? allForLogs.Items : items;
+                    _dgvFollowUps.DataSource = null;
+                    _dgvFollowUps.DataSource = BuildFollowUpRows(logSource);
+                }
             }
             catch (Exception ex) { ShowError(ex.Message); }
             finally { _isLoading = false; }
+        }
+
+        private static List<FollowUpLogRow> BuildFollowUpRows(List<InquiryDto> inquiries)
+        {
+            var rows = new List<FollowUpLogRow>();
+            if (inquiries == null) return rows;
+
+            foreach (InquiryDto inq in inquiries)
+            {
+                bool hasFollowUp = inq.FollowUpCount > 0 || inq.FollowUpDate.HasValue || !string.IsNullOrWhiteSpace(inq.Remarks);
+                if (!hasFollowUp) continue;
+
+                string nextDate = inq.FollowUpDate.HasValue ? inq.FollowUpDate.Value.ToString("MMMM dd, yyyy") : "None";
+                string raw = (inq.Remarks ?? string.Empty).Replace("\r\n", "\n");
+                string[] lines = raw.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+                if (lines.Length == 0)
+                {
+                    rows.Add(new FollowUpLogRow
+                    {
+                        InquiryId = inq.Id,
+                        ReferenceNumber = inq.ReferenceNumber,
+                        ContactName = inq.ContactName,
+                        Subject = inq.Subject,
+                        LoggedAt = inq.LastFollowedUpAt.HasValue ? inq.LastFollowedUpAt.Value.ToLocalTime().ToString("MMM dd, yyyy HH:mm") : "Scheduled",
+                        Notes = "Follow-up scheduled",
+                        NextFollowUp = nextDate,
+                        Status = inq.StatusDisplay
+                    });
+                    continue;
+                }
+
+                for (int i = lines.Length - 1; i >= 0; i--)
+                {
+                    string line = lines[i].Trim();
+                    string loggedAt = inq.LastFollowedUpAt.HasValue ? inq.LastFollowedUpAt.Value.ToLocalTime().ToString("MMM dd, yyyy HH:mm") : "-";
+                    string notes = line;
+
+                    if (line.StartsWith("[", StringComparison.Ordinal))
+                    {
+                        int closeIdx = line.IndexOf(']');
+                        if (closeIdx > 1)
+                        {
+                            loggedAt = line.Substring(1, closeIdx - 1).Trim();
+                            notes = line.Substring(closeIdx + 1).Trim();
+                        }
+                    }
+
+                    rows.Add(new FollowUpLogRow
+                    {
+                        InquiryId = inq.Id,
+                        ReferenceNumber = inq.ReferenceNumber,
+                        ContactName = inq.ContactName,
+                        Subject = inq.Subject,
+                        LoggedAt = loggedAt,
+                        Notes = notes,
+                        NextFollowUp = nextDate,
+                        Status = inq.StatusDisplay
+                    });
+                }
+            }
+
+            return rows;
         }
 
         private void ShowError(string message)
@@ -185,30 +324,14 @@ namespace AutoResync.Views.Tenant.Inquiries
                     item.ContactName,
                     item.ContactNumber,
                     item.ContactEmail,
-                    string.Empty);
+                    string.Empty,
+                    item.Id);
 
                 if (local.Succeeded)
                 {
-                    try
-                    {
-                        await _apiClient.PostJsonAsync<object, object>(
-                            "api/inquiries/" + item.Id + "/convert-to-customer",
-                            new
-                            {
-                                CustomerSyncId = local.CustomerSyncId,
-                                CustomerCode = local.CustomerCode
-                            });
-                        _notify?.Invoke(
-                            "Customer saved locally and queued for synchronization.",
-                            ToastLevel.Success);
-                    }
-                    catch (Exception apiEx)
-                    {
-                        _notify?.Invoke(
-                            "Customer saved locally. Cloud conversion is queued and will retry when online. " + apiEx.Message,
-                            ToastLevel.Warning);
-                    }
-
+                    _notify?.Invoke(
+                        "Inquiry converted to customer and marked Resolved. Syncing to cloud...",
+                        ToastLevel.Success);
                     CloudSyncManager.Current?.NotifyOutboxChanged();
                     await RefreshDataAsync();
                     return;
@@ -243,7 +366,7 @@ namespace AutoResync.Views.Tenant.Inquiries
             var fields = new List<ModalFieldSpec>
             {
                 new ModalFieldSpec { Key = "Remarks", Label = "Follow-Up Notes *", Required = true, IsMultiline = true },
-                new ModalFieldSpec { Key = "NextFollowUpDate", Label = "Next Follow-Up Date (YYYY-MM-DD, optional)", InitialValue = DateTime.Today.AddDays(3).ToString("yyyy-MM-dd") },
+                new ModalFieldSpec { Key = "NextFollowUpDate", Label = "Next Follow-Up Date (optional)", IsDate = true, IsDateOptional = true, InitialValue = DateTime.Today.AddDays(3).ToString("yyyy-MM-dd") },
                 new ModalFieldSpec { Key = "Status", Label = "Updated Status", Options = statuses, InitialValue = currentStatus, Required = true }
             };
 
@@ -252,10 +375,18 @@ namespace AutoResync.Views.Tenant.Inquiries
                 DateTime? nextDate = null;
                 DateTime parsed;
                 if (!string.IsNullOrWhiteSpace(v["NextFollowUpDate"]) && DateTime.TryParse(v["NextFollowUpDate"].Trim(), out parsed)) nextDate = parsed.Date;
+                int newStatus = int.Parse(v["Status"].Substring(0, 1));
+#if NET
+                if (await LocalTenantModuleService.TryLogInquiryFollowUpAsync(SelectedItem.Id, v["Remarks"], nextDate, newStatus))
+                {
+                    CloudSyncManager.Current?.NotifyOutboxChanged();
+                    return;
+                }
+#endif
                 await _apiClient.PostJsonAsync<object, InquiryDto>(
                     "api/inquiries/" + SelectedItem.Id + "/follow-up",
-                    new { Remarks = v["Remarks"], NextFollowUpDate = nextDate, Status = int.Parse(v["Status"].Substring(0, 1)) });
-            }, 500, 420))
+                    new { Remarks = v["Remarks"], NextFollowUpDate = nextDate, Status = newStatus });
+            }, 500, 440))
             {
                 if (modal.ShowDialog(FindForm()) == DialogResult.OK)
                 {

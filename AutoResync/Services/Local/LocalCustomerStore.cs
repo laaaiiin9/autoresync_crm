@@ -83,7 +83,8 @@ namespace AutoResync.Services.Local
                         ContactNumber = x.ContactNumber,
                         Address = x.Address,
                         IsActive = x.IsActive,
-                        IsDeleted = x.IsDeleted
+                        IsDeleted = x.IsDeleted,
+                        CreatedAt = x.CreatedAt
                     })
                     .ToListAsync(cancellationToken);
 
@@ -187,10 +188,11 @@ namespace AutoResync.Services.Local
             string contactNumber,
             string email,
             string customerCode,
+            int inquiryId = 0,
             CancellationToken cancellationToken = default)
         {
             var result = new LocalCustomerCreationResult();
-            if (inquirySyncId == Guid.Empty || string.IsNullOrWhiteSpace(ConnectionString))
+            if ((inquirySyncId == Guid.Empty && inquiryId <= 0) || string.IsNullOrWhiteSpace(ConnectionString))
                 return result;
 
             try
@@ -200,6 +202,25 @@ namespace AutoResync.Services.Local
 
                 await using var db = CreateContext();
                 await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+                var inquiry = inquirySyncId != Guid.Empty
+                    ? await db.CustomerInquiries.FirstOrDefaultAsync(x => x.SyncId == inquirySyncId, cancellationToken)
+                    : null;
+                if (inquiry == null && inquiryId > 0)
+                {
+                    inquiry = await db.CustomerInquiries.FirstOrDefaultAsync(x => x.Id == inquiryId, cancellationToken);
+                }
+
+                if (inquiry != null && inquiry.CustomerId.HasValue)
+                {
+                    var existing = await db.Customers.IgnoreQueryFilters().AsNoTracking()
+                        .FirstOrDefaultAsync(c => c.Id == inquiry.CustomerId.Value, cancellationToken);
+                    result.Succeeded = true;
+                    result.CustomerId = inquiry.CustomerId.Value;
+                    result.CustomerSyncId = existing?.SyncId ?? Guid.Empty;
+                    result.CustomerCode = existing?.CustomerCode ?? string.Empty;
+                    return result;
+                }
 
                 var customer = new Customer
                 {
@@ -217,26 +238,39 @@ namespace AutoResync.Services.Local
                 };
 
                 db.Customers.Add(customer);
+                await db.SaveChangesAsync(cancellationToken);
+
+                Guid targetInquirySyncId = inquiry != null ? inquiry.SyncId : inquirySyncId;
+                if (inquiry != null)
+                {
+                    inquiry.CustomerId = customer.Id;
+                    inquiry.Status = InquiryStatus.Resolved;
+                    inquiry.UpdatedBy = UserSession.UserId;
+                }
+
                 AddOutbox(db, customer, "Create");
 
                 // The customer event is ordered first. The conversion event
                 // links the cloud inquiry to the same SyncId so a retry cannot
                 // create a second customer.
-                db.SyncOutbox.Add(new SyncOutbox
+                if (targetInquirySyncId != Guid.Empty)
                 {
-                    EventId = Guid.NewGuid(),
-                    EntityName = "inquiry-conversions",
-                    EntitySyncId = inquirySyncId,
-                    Operation = "Update",
-                    PayloadJson = JsonSerializer.Serialize(new
+                    db.SyncOutbox.Add(new SyncOutbox
                     {
-                        InquirySyncId = inquirySyncId,
-                        CustomerSyncId = customer.SyncId
-                    }),
-                    Status = SyncStatus.Pending,
-                    OccurredAt = DateTime.UtcNow.AddMilliseconds(1),
-                    CreatedBy = UserSession.UserId
-                });
+                        EventId = Guid.NewGuid(),
+                        EntityName = "inquiry-conversions",
+                        EntitySyncId = targetInquirySyncId,
+                        Operation = "Update",
+                        PayloadJson = JsonSerializer.Serialize(new
+                        {
+                            InquirySyncId = targetInquirySyncId,
+                            CustomerSyncId = customer.SyncId
+                        }),
+                        Status = SyncStatus.Pending,
+                        OccurredAt = DateTime.UtcNow.AddMilliseconds(1),
+                        CreatedBy = UserSession.UserId
+                    });
+                }
 
                 await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -311,6 +345,12 @@ namespace AutoResync.Services.Local
                 await using var db = new LocalCustomerStore().CreateContext();
                 await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
+                var validBranchIds = await db.Branches.IgnoreQueryFilters()
+                    .Select(b => b.Id)
+                    .ToListAsync(cancellationToken);
+                var branchSet = new HashSet<int>(validBranchIds);
+                int fallbackBranchId = validBranchIds.Count > 0 ? validBranchIds[0] : 1;
+
                 foreach (CustomerSyncRecord change in changes)
                 {
                     bool hasPendingLocalChange = await db.SyncOutbox
@@ -349,17 +389,26 @@ namespace AutoResync.Services.Local
                         continue;
                     }
 
+                    string code = change.CustomerCode ?? string.Empty;
                     var entity = await db.Customers
                         .IgnoreQueryFilters()
                         .FirstOrDefaultAsync(x => x.SyncId == change.SyncId, cancellationToken);
+                    if (entity == null && !string.IsNullOrWhiteSpace(code))
+                    {
+                        entity = await db.Customers
+                            .IgnoreQueryFilters()
+                            .FirstOrDefaultAsync(x => x.CustomerCode == code, cancellationToken);
+                        if (entity != null && change.SyncId != Guid.Empty)
+                            entity.SyncId = change.SyncId;
+                    }
                     if (entity == null)
                     {
                         entity = new Customer { SyncId = change.SyncId };
                         db.Customers.Add(entity);
                     }
 
-                    entity.BranchId = change.BranchId;
-                    entity.CustomerCode = change.CustomerCode ?? string.Empty;
+                    entity.BranchId = branchSet.Contains(change.BranchId) ? change.BranchId : fallbackBranchId;
+                    entity.CustomerCode = code;
                     entity.FirstName = change.FirstName ?? string.Empty;
                     entity.LastName = change.LastName ?? string.Empty;
                     entity.Email = change.Email;

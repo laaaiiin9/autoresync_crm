@@ -119,7 +119,12 @@ namespace AutoResync.Services.Api
         {
             if (string.IsNullOrWhiteSpace(relativeUrl)) return false;
             string u = relativeUrl.TrimStart('/').ToLowerInvariant();
-            if (u.StartsWith("api/auth/") || u.StartsWith("api/sync/") || u.StartsWith("api/health"))
+            if (u.StartsWith("api/auth/")
+                || u.StartsWith("api/sync/")
+                || u.StartsWith("api/synchronization/")
+                || u.StartsWith("api/health")
+                || u.StartsWith("api/installations/")
+                || u.EndsWith("/convert-to-customer"))
                 return false;
             return true;
         }

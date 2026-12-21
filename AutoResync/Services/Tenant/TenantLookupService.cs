@@ -5,6 +5,9 @@ using AutoResync.Controls.Modals;
 using AutoResync.DTOs.Platform;
 using AutoResync.DTOs.Tenant;
 using AutoResync.Services.Api;
+#if NET
+using AutoResync.Services.Local;
+#endif
 
 namespace AutoResync.Services.Tenant
 {
@@ -19,7 +22,7 @@ namespace AutoResync.Services.Tenant
 
     /// <summary>
     /// Fetches searchable dropdown lookup lists (Branches, Customers, Vehicles, Mechanics, Repair Jobs)
-    /// so users never have to memorize or type raw database IDs.
+    /// local-first from Local SQL Server, falling back to the REST API when needed.
     /// </summary>
     public sealed class TenantLookupService
     {
@@ -32,6 +35,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetBranchesAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("branches");
+            if (local != null) return local;
+#endif
             PagedResultDto<BranchDto> page = await _apiClient.GetJsonAsync<PagedResultDto<BranchDto>>(
                 "api/branches?pageNumber=1&pageSize=100");
             return (page?.Items ?? new List<BranchDto>())
@@ -45,6 +52,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetCustomersAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("customers");
+            if (local != null) return local;
+#endif
             PagedResultDto<CustomerDto> page = await _apiClient.GetJsonAsync<PagedResultDto<CustomerDto>>(
                 "api/customers?pageNumber=1&pageSize=100");
             return (page?.Items ?? new List<CustomerDto>())
@@ -58,6 +69,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetVehiclesAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("vehicles");
+            if (local != null) return local;
+#endif
             PagedResultDto<VehicleDto> page = await _apiClient.GetJsonAsync<PagedResultDto<VehicleDto>>(
                 "api/vehicles?pageNumber=1&pageSize=100");
             return (page?.Items ?? new List<VehicleDto>())
@@ -71,6 +86,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetEmployeesAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("employees");
+            if (local != null) return local;
+#endif
             PagedResultDto<EmployeeDto> page = await _apiClient.GetJsonAsync<PagedResultDto<EmployeeDto>>(
                 "api/employees?pageNumber=1&pageSize=100");
             return (page?.Items ?? new List<EmployeeDto>())
@@ -84,6 +103,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetMechanicsAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("mechanics");
+            if (local != null) return local;
+#endif
             List<MechanicWorkloadLookupDto> list = await _apiClient.GetJsonAsync<List<MechanicWorkloadLookupDto>>(
                 "api/mechanics/workload");
             return (list ?? new List<MechanicWorkloadLookupDto>())
@@ -101,6 +124,10 @@ namespace AutoResync.Services.Tenant
 
         public async Task<List<LookupItem>> GetRepairJobsAsync()
         {
+#if NET
+            List<LookupItem> local = await LocalTenantModuleService.TryGetLookupAsync("repair-jobs");
+            if (local != null) return local;
+#endif
             PagedResultDto<RepairJobDto> page = await _apiClient.GetJsonAsync<PagedResultDto<RepairJobDto>>(
                 "api/repair-jobs?pageNumber=1&pageSize=100");
             return (page?.Items ?? new List<RepairJobDto>())

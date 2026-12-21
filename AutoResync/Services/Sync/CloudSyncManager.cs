@@ -117,6 +117,7 @@ namespace AutoResync.Services.Sync
         public string LastError { get; private set; }
 
         public event Action SyncStateChanged;
+        public event Action OutboxEnqueued;
 
         public CloudSyncManager(ApiClient apiClient)
         {
@@ -145,7 +146,15 @@ namespace AutoResync.Services.Sync
                     ? string.Format("Offline - {0} pending change(s)", pending)
                     : "Offline mode";
             }
+            else if (pending > 0)
+            {
+                LastStatusText = string.Format("Pending - {0} change(s) queued", pending);
+            }
             SyncStateChanged?.Invoke();
+            if (pending > 0 && !SimulateOffline)
+            {
+                OutboxEnqueued?.Invoke();
+            }
         }
 
         public async Task<bool> CheckHealthAsync(CancellationToken ct = default)
@@ -212,7 +221,10 @@ namespace AutoResync.Services.Sync
             return IsOnline;
         }
 
-        public async Task<SyncRunResult> SyncNowAsync(CancellationToken ct = default)
+        public Task<SyncRunResult> SyncNowAsync(CancellationToken ct = default)
+            => SyncNowAsync(ct, manualTrigger: true);
+
+        public async Task<SyncRunResult> SyncNowAsync(CancellationToken ct, bool manualTrigger)
         {
             if (SimulateOffline)
             {
@@ -258,7 +270,7 @@ namespace AutoResync.Services.Sync
                 int? tenantId = UserSession.TenantId;
                 List<PendingSyncMutation> legacyPending = OfflineOutboxStore.LoadPending(tenantId);
 #if NET
-                List<PendingSyncMutation> efPending = await LocalEfOutboxStore.LoadPendingAsync(ct);
+                List<PendingSyncMutation> efPending = await LocalEfOutboxStore.LoadPendingAsync(ct, ignoreBackoff: manualTrigger);
 #else
                 List<PendingSyncMutation> efPending = new List<PendingSyncMutation>();
 #endif
@@ -331,74 +343,95 @@ namespace AutoResync.Services.Sync
                 {
                     if (syncedEvents.Count > 0)
                     {
-                        try
+                        var results = new List<SyncPushEventResult>();
+                        var resultById = new Dictionary<Guid, SyncPushEventResult>();
+                        var perEventErrors = new Dictionary<Guid, string>();
+                        bool connectionLost = false;
+
+                        foreach (object singleEvent in syncedEvents)
                         {
-                            SyncPushSummaryResponse pushResponse = await _apiClient.PostJsonAsync<object, SyncPushSummaryResponse>(
-                                "api/sync/push",
-                                new { NodeIdentifier = Environment.MachineName, Events = syncedEvents },
-                                ct);
+                            Guid evId = Guid.Empty;
+                            var idProp = singleEvent.GetType().GetProperty("EventId");
+                            if (idProp != null && idProp.GetValue(singleEvent) is Guid g) evId = g;
 
-                            var results = pushResponse?.Results ?? new List<SyncPushEventResult>();
-                            var resultById = new Dictionary<Guid, SyncPushEventResult>();
-                            foreach (SyncPushEventResult result in results)
+                            try
                             {
-                                if (result.EventId != Guid.Empty && !resultById.ContainsKey(result.EventId))
-                                    resultById[result.EventId] = result;
+                                SyncPushSummaryResponse pushResponse = await _apiClient.PostJsonAsync<object, SyncPushSummaryResponse>(
+                                    "api/sync/push",
+                                    new { NodeIdentifier = Environment.MachineName, Events = new[] { singleEvent } },
+                                    ct);
+
+                                if (pushResponse?.Results != null)
+                                {
+                                    foreach (SyncPushEventResult r in pushResponse.Results)
+                                    {
+                                        results.Add(r);
+                                        if (r.EventId != Guid.Empty && !resultById.ContainsKey(r.EventId))
+                                            resultById[r.EventId] = r;
+                                    }
+                                }
                             }
-
-                            var acceptedIds = results
-                                .Where(x => IsAcceptedPushStatus(x.Status))
-                                .Select(x => x.EventId)
-                                .Distinct()
-                                .ToList();
-                            var acceptedSet = new HashSet<Guid>(acceptedIds);
-
-                            if (legacyEnvelopeItems.Count > 0)
+                            catch (Exception ex)
                             {
-                                legacyRemaining.AddRange(
-                                    legacyEnvelopeItems.Where(x => !acceptedSet.Contains(x.EventId)));
+                                string msg = "Push failed: " + ex.Message;
+                                if (evId != Guid.Empty) perEventErrors[evId] = msg;
+                                pushError = msg;
+                                if (ex is HttpRequestException)
+                                {
+                                    IsOnline = false;
+                                    connectionLost = true;
+                                    break;
+                                }
                             }
+                        }
+
+                        var acceptedIds = results
+                            .Where(x => IsAcceptedPushStatus(x.Status))
+                            .Select(x => x.EventId)
+                            .Distinct()
+                            .ToList();
+                        var acceptedSet = new HashSet<Guid>(acceptedIds);
+
+                        if (legacyEnvelopeItems.Count > 0)
+                        {
+                            legacyRemaining.AddRange(
+                                legacyEnvelopeItems.Where(x => !acceptedSet.Contains(x.EventId)));
+                        }
 
 #if NET
-                            efAcceptedIds = acceptedIds.Where(efEventIds.Contains).ToList();
+                        efAcceptedIds = acceptedIds.Where(efEventIds.Contains).ToList();
+                        if (efAcceptedIds.Count > 0)
                             await LocalEfOutboxStore.MarkSyncedAsync(efAcceptedIds, ct);
-                            replayed += efAcceptedIds.Count;
+                        replayed += efAcceptedIds.Count;
 
-                            var efFailures = new List<(Guid EventId, string Error)>();
-                            foreach (PendingSyncMutation item in efPending)
-                            {
-                                if (acceptedSet.Contains(item.EventId))
-                                    continue;
-
-                                string error = resultById.TryGetValue(item.EventId, out SyncPushEventResult result)
-                                    ? (string.IsNullOrWhiteSpace(result.Message)
-                                        ? "Cloud sync status: " + (result.Status ?? "Unknown") + "."
-                                        : result.Message)
-                                    : "Cloud did not return a result for this change.";
-                                efFailures.Add((item.EventId, error));
-                            }
-
-                            if (efFailures.Count > 0)
-                                await LocalEfOutboxStore.RecordFailuresAsync(efFailures, ct);
-#endif
-
-                            int rejected = results.Count(x => !IsAcceptedPushStatus(x.Status));
-                            if (rejected > 0)
-                                pushError = string.Format("{0} queued change(s) were rejected or conflicted by the cloud.", rejected);
-                        }
-                        catch (Exception ex)
+                        var efFailures = new List<(Guid EventId, string Error)>();
+                        foreach (PendingSyncMutation item in efPending)
                         {
-                            if (ex is HttpRequestException)
-                                IsOnline = false;
-                            pushError = "Push failed: " + ex.Message;
-#if NET
-                            var efFailures = efPending
-                                .Select(x => (x.EventId, Error: pushError))
-                                .ToList();
-                            if (efFailures.Count > 0)
-                                await LocalEfOutboxStore.RecordFailuresAsync(efFailures, ct);
-#endif
+                            if (acceptedSet.Contains(item.EventId))
+                                continue;
+
+                            string error;
+                            if (perEventErrors.TryGetValue(item.EventId, out string exErr))
+                                error = exErr;
+                            else if (resultById.TryGetValue(item.EventId, out SyncPushEventResult result))
+                                error = string.IsNullOrWhiteSpace(result.Message)
+                                    ? "Cloud sync status: " + (result.Status ?? "Unknown") + "."
+                                    : result.Message;
+                            else if (connectionLost)
+                                error = pushError ?? "Connection lost during synchronization.";
+                            else
+                                error = "Cloud did not return a result for this change.";
+
+                            efFailures.Add((item.EventId, error));
                         }
+
+                        if (efFailures.Count > 0)
+                            await LocalEfOutboxStore.RecordFailuresAsync(efFailures, ct);
+#endif
+
+                        int rejected = results.Count(x => !IsAcceptedPushStatus(x.Status));
+                        if (rejected > 0 && string.IsNullOrWhiteSpace(pushError))
+                            pushError = string.Format("{0} queued change(s) were rejected or conflicted by the cloud.", rejected);
                     }
 
                     try
@@ -415,6 +448,15 @@ namespace AutoResync.Services.Sync
 
                         bool applied = true;
 #if NET
+                        bool hasAnyPullChanges =
+                            (pullResp.CustomerChanges?.Count ?? 0) > 0
+                            || (pullResp.VehicleChanges?.Count ?? 0) > 0
+                            || (pullResp.RepairJobChanges?.Count ?? 0) > 0;
+                        if (hasAnyPullChanges)
+                        {
+                            await LocalDatabaseBootstrapper.SyncBranchesAsync(_apiClient, ct);
+                        }
+
                         if (pullResp.CustomerChanges?.Count > 0)
                         {
                             applied &= await LocalCustomerStore.ApplyCloudChangesAsync(
@@ -518,6 +560,7 @@ namespace AutoResync.Services.Sync
             finally
             {
                 IsSyncing = false;
+                _syncGate.Release();
                 SyncStateChanged?.Invoke();
             }
         }

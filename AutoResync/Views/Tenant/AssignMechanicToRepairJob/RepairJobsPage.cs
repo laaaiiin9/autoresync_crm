@@ -18,6 +18,7 @@ using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
 #if NET
 using AutoResync.Services.Local;
+using AutoResync.Services.Sync;
 #endif
 using AutoResync.Themes;
 
@@ -25,7 +26,7 @@ namespace AutoResync.Views.Tenant.RepairJobs
 {
     public partial class RepairJobsPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantCrudApiService<RepairJobDto> _service;
         private readonly TenantLookupService _lookups;
@@ -39,10 +40,48 @@ namespace AutoResync.Views.Tenant.RepairJobs
         private bool _isLoading;
         private bool _isLoadingMech;
         private BiChartCard _mechChartCard;
+        private Button _btnViewDetails;
 
         public RepairJobsPage()
         {
             InitializeComponent();
+            dgvRepairJobs.Tag = "NoAutoRowModal";
+            dgvRepairJobs.CellDoubleClick += async (s, e) =>
+            {
+                if (e.RowIndex >= 0 && e.RowIndex < dgvRepairJobs.Rows.Count)
+                {
+                    var job = dgvRepairJobs.Rows[e.RowIndex].DataBoundItem as RepairJobDto;
+                    if (job != null) await ShowRepairJobDetailsModalAsync(job);
+                }
+            };
+            dgvRepairJobs.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "colCreatedAt",
+                HeaderText = "Created Date",
+                DataPropertyName = "CreatedAt",
+                FillWeight = 95F,
+                ReadOnly = true
+            });
+            if (LicenseManager.UsageMode != LicenseUsageMode.Designtime && !DesignMode && flpActions != null)
+            {
+                _btnViewDetails = new Button
+                {
+                    Text = "View Services",
+                    Size = new Size(106, 30),
+                    Margin = new Padding(0, 0, 8, 0),
+                    BackColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Cursor = Cursors.Hand,
+                    Enabled = false
+                };
+                _btnViewDetails.FlatAppearance.BorderColor = Color.FromArgb(224, 230, 237);
+                _btnViewDetails.Click += async (s, e) =>
+                {
+                    if (SelectedItem != null) await ShowRepairJobDetailsModalAsync(SelectedItem);
+                };
+                flpActions.Controls.Add(_btnViewDetails);
+                flpActions.Controls.SetChildIndex(_btnViewDetails, 0);
+            }
             if (cboRecordScope.Items.Count > 0) cboRecordScope.SelectedIndex = 0;
             if (cboStatus.Items.Count > 0) cboStatus.SelectedIndex = 0;
             cboBranch.Items.Add(new LookupItem { Value = string.Empty, Label = "All Branches" });
@@ -79,6 +118,11 @@ namespace AutoResync.Views.Tenant.RepairJobs
             if (isMechanicOnly)
             {
                 cboMechanic.Visible = false;
+                cboBranch.Visible = false;
+                cboStatus.Items.Remove("Pending");
+                cboStatus.Items.Remove("Assigned");
+                if (cboStatus.SelectedIndex < 0 && cboStatus.Items.Count > 0)
+                    cboStatus.SelectedIndex = 0;
             }
 
             UpdateActionButtons();
@@ -136,8 +180,13 @@ namespace AutoResync.Views.Tenant.RepairJobs
                 int? localBranchId = localBranch != null && int.TryParse(localBranch.Value, out int parsedBranch)
                     ? parsedBranch
                     : (int?)null;
+                string localStatus = cboStatus.SelectedIndex > 0 ? cboStatus.SelectedItem.ToString() : null;
+                LookupItem localMech = cboMechanic.SelectedItem as LookupItem;
+                int? localMechId = localMech != null && int.TryParse(localMech.Value, out int parsedMech)
+                    ? parsedMech
+                    : (int?)null;
                 PagedResultDto<RepairJobDto> localPage = await _localStore.TryGetPagedAsync(
-                    _currentPage, PageSize, search, IncludeArchived, localBranchId);
+                    _currentPage, PageSize, search, IncludeArchived, localBranchId, localStatus, localMechId);
                 bool preferLocal = localPage != null && (localPage.TotalCount > 0 || UserSession.IsOfflineMode || (AutoResync.Services.Sync.CloudSyncManager.Current != null && !AutoResync.Services.Sync.CloudSyncManager.Current.IsOnline));
                 if (preferLocal)
                 {
@@ -195,8 +244,22 @@ namespace AutoResync.Views.Tenant.RepairJobs
             _isLoadingMech = true;
             try
             {
-                List<MechanicWorkloadDetailDto> mechanics = await _apiClient.GetJsonAsync<List<MechanicWorkloadDetailDto>>("api/mechanics/workload")
-                    ?? new List<MechanicWorkloadDetailDto>();
+                List<MechanicWorkloadDetailDto> mechanics = null;
+#if NET
+                mechanics = await _localStore.GetMechanicWorkloadsLocalAsync();
+#endif
+                if (mechanics == null || mechanics.Count == 0)
+                {
+                    try
+                    {
+                        mechanics = await _apiClient.GetJsonAsync<List<MechanicWorkloadDetailDto>>("api/mechanics/workload")
+                            ?? new List<MechanicWorkloadDetailDto>();
+                    }
+                    catch
+                    {
+                        mechanics = mechanics ?? new List<MechanicWorkloadDetailDto>();
+                    }
+                }
 
                 dgvMechanicPerf.DataSource = null;
                 dgvMechanicPerf.DataSource = mechanics;
@@ -302,6 +365,7 @@ namespace AutoResync.Views.Tenant.RepairJobs
                                        !string.IsNullOrWhiteSpace(item.AssignedMechanicName) &&
                                        !string.Equals(item.AssignedMechanicName, "Unassigned", StringComparison.OrdinalIgnoreCase);
 
+            if (_btnViewDetails != null) _btnViewDetails.Enabled = hasRow;
             btnEdit.Enabled = hasRow && !archived;
             btnDeactivate.Enabled = hasRow && !archived;
             btnRestore.Enabled = hasRow && archived;
@@ -478,6 +542,13 @@ namespace AutoResync.Views.Tenant.RepairJobs
                 {
                     throw new InvalidOperationException("Please enter remarks explaining why this job is OnHold or AwaitingApproval.");
                 }
+#if NET
+                if (await _localStore.UpdateStatusLocalAsync(SelectedItem.Id, statusNum, remarks))
+                {
+                    CloudSyncManager.Current?.NotifyOutboxChanged();
+                    return;
+                }
+#endif
                 await _service.PostActionAsync(SelectedItem.Id + "/status", new { NewStatus = statusNum, Remarks = remarks });
             }, 480, 360))
             {
@@ -502,7 +573,29 @@ namespace AutoResync.Views.Tenant.RepairJobs
 
             using (var modal = new SimpleFormModal("Add Repair Service - " + SelectedItem.JobNumber, "Add Service", fields, async v =>
             {
-                await _service.PostActionAsync(SelectedItem.Id + "/services", new { ServiceCategory = v["ServiceCategory"], ServiceName = v["ServiceName"], Quantity = int.Parse(v["Quantity"]), UnitPrice = decimal.Parse(v["UnitPrice"]) });
+                int qty = int.Parse(v["Quantity"]);
+                decimal unitPrice = decimal.Parse(v["UnitPrice"]);
+#if NET
+                decimal? updatedTotal = await _localStore.AddServiceLocalAsync(
+                    SelectedItem.Id, v["ServiceCategory"], v["ServiceName"], qty, unitPrice);
+                if (updatedTotal.HasValue)
+                {
+                    CloudSyncManager.Current?.NotifyOutboxChanged();
+                    try
+                    {
+                        if (!UserSession.IsOfflineMode && (CloudSyncManager.Current == null || CloudSyncManager.Current.IsOnline))
+                        {
+                            await _service.PostActionAsync(SelectedItem.Id + "/services", new { ServiceCategory = v["ServiceCategory"], ServiceName = v["ServiceName"], Quantity = qty, UnitPrice = unitPrice });
+                        }
+                    }
+                    catch
+                    {
+                        // Local service persistence succeeded; cloud failure will not block offline workflow.
+                    }
+                    return;
+                }
+#endif
+                await _service.PostActionAsync(SelectedItem.Id + "/services", new { ServiceCategory = v["ServiceCategory"], ServiceName = v["ServiceName"], Quantity = qty, UnitPrice = unitPrice });
             }, 460, 400))
             {
                 if (modal.ShowDialog(FindForm()) == DialogResult.OK)
@@ -516,11 +609,35 @@ namespace AutoResync.Views.Tenant.RepairJobs
         private async void btnAssignMechanic_Click(object sender, EventArgs e)
         {
             if (SelectedItem == null || SelectedItem.IsDeleted) return;
-            List<MechanicWorkloadDetailDto> mechanics = await _apiClient.GetJsonAsync<List<MechanicWorkloadDetailDto>>("api/mechanics/workload");
+            List<MechanicWorkloadDetailDto> mechanics = null;
+#if NET
+            mechanics = await _localStore.GetMechanicWorkloadsLocalAsync();
+#endif
+            if (mechanics == null || mechanics.Count == 0)
+            {
+                try
+                {
+                    mechanics = await _apiClient.GetJsonAsync<List<MechanicWorkloadDetailDto>>("api/mechanics/workload");
+                }
+                catch { }
+            }
             if (mechanics == null || mechanics.Count == 0) { _notify?.Invoke("No mechanics found. Add an employee with role 'Mechanic' first.", ToastLevel.Warning); return; }
 
             using (var modal = new AssignMechanicModal(SelectedItem.JobNumber, mechanics, async (mechanicId, notes) =>
             {
+#if NET
+                bool localOk = await _localStore.AssignMechanicLocalAsync(SelectedItem.Id, mechanicId, notes);
+                try
+                {
+                    if (!UserSession.IsOfflineMode && (CloudSyncManager.Current == null || CloudSyncManager.Current.IsOnline))
+                        await _service.PostActionAsync(SelectedItem.Id + "/assign", new { MechanicEmployeeId = mechanicId, Notes = notes });
+                }
+                catch
+                {
+                    if (!localOk) throw;
+                }
+                if (localOk) return;
+#endif
                 await _service.PostActionAsync(SelectedItem.Id + "/assign", new { MechanicEmployeeId = mechanicId, Notes = notes });
             }))
             {
@@ -537,14 +654,83 @@ namespace AutoResync.Views.Tenant.RepairJobs
             if (SelectedItem == null || SelectedItem.IsDeleted) return;
             try
             {
-                JobDiscountEligibilityResponseDto info = await _apiClient.GetJsonAsync<JobDiscountEligibilityResponseDto>("api/retention/discounts/eligible-for-job/" + SelectedItem.Id);
+                JobDiscountEligibilityResponseDto info = null;
+                bool useLocal = false;
+#if NET
+                if (UserSession.IsOfflineMode || (CloudSyncManager.Current != null && !CloudSyncManager.Current.IsOnline))
+                {
+                    info = await _localStore.GetEligibleDiscountsLocalAsync(SelectedItem.Id);
+                    useLocal = info != null;
+                }
+#endif
+                if (info == null)
+                {
+                    try
+                    {
+                        info = await _apiClient.GetJsonAsync<JobDiscountEligibilityResponseDto>("api/retention/discounts/eligible-for-job/" + SelectedItem.Id);
+                    }
+                    catch
+                    {
+#if NET
+                        info = await _localStore.GetEligibleDiscountsLocalAsync(SelectedItem.Id);
+                        useLocal = info != null;
+#endif
+                        if (info == null) throw;
+                    }
+                }
+
                 if (info == null || info.Promotions == null || info.Promotions.Count == 0) { _notify?.Invoke("No active, Owner-approved discount promotions are available.", ToastLevel.Warning); return; }
-                using (var modal = new ApplyEligibleDiscountModal(_apiClient, info, _notify))
+                using (var modal = new ApplyEligibleDiscountModal(
+                    _apiClient,
+                    info,
+                    _notify,
+                    useLocal
+                        ? (Func<int, string, Task<ApplyDiscountResponseDto>>)(async (discId, rem) =>
+                        {
+#if NET
+                            var res = await _localStore.ApplyDiscountLocalAsync(SelectedItem.Id, discId, rem);
+                            if (res != null) CloudSyncManager.Current?.NotifyOutboxChanged();
+                            return res;
+#else
+                            return await Task.FromResult<ApplyDiscountResponseDto>(null);
+#endif
+                        })
+                        : null))
                 {
                     if (modal.ShowDialog(FindForm()) == DialogResult.OK) await RefreshDataAsync();
                 }
             }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
+        }
+
+        private async Task ShowRepairJobDetailsModalAsync(RepairJobDto job)
+        {
+            if (job == null) return;
+            var services = new List<RepairJobServiceItemDto>();
+#if NET
+            services = await _localStore.GetServicesLocalAsync(job.Id);
+#endif
+            if (services.Count == 0 && !UserSession.IsOfflineMode)
+            {
+                try
+                {
+                    var cloudServices = await _apiClient.GetJsonAsync<List<RepairJobServiceItemDto>>("api/repair-jobs/" + job.Id + "/services");
+                    if (cloudServices != null && cloudServices.Count > 0)
+                        services = cloudServices;
+                }
+                catch
+                {
+                    // Fall back to job.Services or empty list when offline/unreachable.
+                }
+            }
+            if (services.Count == 0 && job.Services != null && job.Services.Count > 0)
+            {
+                services = job.Services;
+            }
+            using (var dlg = new RepairJobDetailsModal(job, services))
+            {
+                dlg.ShowDialog(FindForm());
+            }
         }
 
         private async void btnDeactivate_Click(object sender, EventArgs e)
@@ -572,10 +758,15 @@ namespace AutoResync.Views.Tenant.RepairJobs
             private readonly ApiClient _apiClient;
             private readonly JobDiscountEligibilityResponseDto _info;
             private readonly Action<string, ToastLevel> _notify;
+            private readonly Func<int, string, Task<ApplyDiscountResponseDto>> _localApply;
             private readonly DataGridView _grid;
             private readonly TextBox _txtRemarks;
 
-            public ApplyEligibleDiscountModal(ApiClient apiClient, JobDiscountEligibilityResponseDto info, Action<string, ToastLevel> notify)
+            public ApplyEligibleDiscountModal(
+                ApiClient apiClient,
+                JobDiscountEligibilityResponseDto info,
+                Action<string, ToastLevel> notify,
+                Func<int, string, Task<ApplyDiscountResponseDto>> localApply = null)
                 : base(
                     "Apply Eligible Discount - " + info.JobNumber,
                     "Apply discount",
@@ -587,6 +778,7 @@ namespace AutoResync.Views.Tenant.RepairJobs
                 _apiClient = apiClient;
                 _info = info;
                 _notify = notify;
+                _localApply = localApply;
 
                 _txtRemarks = new TextBox();
                 _txtRemarks.TextChanged += (s, e) => MarkDirty();
@@ -655,12 +847,128 @@ namespace AutoResync.Views.Tenant.RepairJobs
                     ShowDialogError("This customer does not qualify for '" + selected.PromoCode + "': " + selected.Reason);
                     return false;
                 }
-                ApplyDiscountResponseDto res = await _apiClient.PostJsonAsync<object, ApplyDiscountResponseDto>(
-                    "api/retention/discounts/" + selected.DiscountId + "/apply",
-                    new { RepairJobId = _info.RepairJobId, Remarks = (_txtRemarks.Text ?? string.Empty).Trim() });
+                ApplyDiscountResponseDto res;
+                if (_localApply != null)
+                {
+                    res = await _localApply(selected.DiscountId, (_txtRemarks.Text ?? string.Empty).Trim());
+                    if (res == null)
+                    {
+                        ShowDialogError("Unable to apply discount locally.");
+                        return false;
+                    }
+                }
+                else
+                {
+                    res = await _apiClient.PostJsonAsync<object, ApplyDiscountResponseDto>(
+                        "api/retention/discounts/" + selected.DiscountId + "/apply",
+                        new { RepairJobId = _info.RepairJobId, Remarks = (_txtRemarks.Text ?? string.Empty).Trim() });
+                }
                 _notify?.Invoke(string.Format("Applied {0} (-\u20B1{1:N2}) to {2}. Updated total: \u20B1{3:N2}.", res.PromoCode, res.DiscountAmount, res.JobNumber, res.UpdatedTotalCost), ToastLevel.Success);
                 return true;
             }
+        }
+
+        private sealed class RepairJobDetailsModal : BaseDialog
+        {
+            public RepairJobDetailsModal(RepairJobDto job, List<RepairJobServiceItemDto> services)
+                : base(
+                    "Repair Job Details - " + (job.JobNumber ?? string.Empty),
+                    "Close",
+                    string.Format("{0}  \u2022  {1} ({2})  \u2022  Status: {3}",
+                        job.CustomerName ?? "-",
+                        job.PlateNumber ?? "-",
+                        job.VehicleSummary ?? "-",
+                        job.StatusDisplay),
+                    760,
+                    580)
+            {
+                CancelDialogButton.Visible = false;
+
+                var root = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    ColumnCount = 1,
+                    RowCount = 3,
+                    BackColor = Color.Transparent
+                };
+                root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+                var meta = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    ColumnCount = 4,
+                    BackColor = Color.Transparent,
+                    Padding = new Padding(0, 0, 0, 10)
+                };
+                meta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 18f));
+                meta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32f));
+                meta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 18f));
+                meta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32f));
+
+                AddMeta(meta, 0, "Branch:", job.BranchName, "Created Date:", job.CreatedAt == DateTime.MinValue ? "-" : job.CreatedAt.ToString("MMMM dd, yyyy"));
+                AddMeta(meta, 1, "Mechanic:", string.IsNullOrWhiteSpace(job.AssignedMechanicName) ? "Unassigned" : job.AssignedMechanicName, "Performance:", job.AssignedMechanicPerformance ?? "-");
+                AddMeta(meta, 2, "Estimated:", "\u20B1" + job.EstimatedCost.ToString("N2"), "Total Cost:", "\u20B1" + job.TotalCost.ToString("N2"));
+                AddMeta(meta, 3, "Reported Issue:", job.ReportedIssue, "Notes:", string.IsNullOrWhiteSpace(job.InspectionNotes) ? "-" : job.InspectionNotes);
+
+                var lblSvc = new Label
+                {
+                    Text = string.Format("SERVICES ADDED ({0})", services != null ? services.Count : 0),
+                    Font = Theme.CaptionBoldFont,
+                    ForeColor = Theme.TextSecondary,
+                    AutoSize = true,
+                    Margin = new Padding(0, 8, 0, 6)
+                };
+
+                var grid = new DataGridView
+                {
+                    Dock = DockStyle.Fill,
+                    ReadOnly = true,
+                    AllowUserToAddRows = false,
+                    AllowUserToDeleteRows = false,
+                    RowHeadersVisible = false,
+                    AutoGenerateColumns = false,
+                    AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                    SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                    Tag = "NoAutoRowModal"
+                };
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Category", DataPropertyName = "ServiceCategory", FillWeight = 22 });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Service Name", DataPropertyName = "ServiceName", FillWeight = 34 });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Qty", DataPropertyName = "Quantity", FillWeight = 10 });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Unit Price", DataPropertyName = "UnitPrice", FillWeight = 17 });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Subtotal", DataPropertyName = "LineTotal", FillWeight = 17 });
+                grid.CellFormatting += (s, e) =>
+                {
+                    if (e.Value is decimal dec)
+                    {
+                        e.Value = "\u20B1" + dec.ToString("N2");
+                        e.FormattingApplied = true;
+                    }
+                };
+                ThemeManager.StyleDataGridView(grid);
+                grid.DataSource = services ?? new List<RepairJobServiceItemDto>();
+
+                root.Controls.Add(meta, 0, 0);
+                root.Controls.Add(lblSvc, 0, 1);
+                root.Controls.Add(grid, 0, 2);
+
+                BodyPanel.AutoScroll = false;
+                BodyPanel.Controls.Add(root);
+            }
+
+            private static void AddMeta(TableLayoutPanel t, int row, string l1, string v1, string l2, string v2)
+            {
+                t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                t.Controls.Add(new Label { Text = l1, Font = Theme.DialogLabelFont, ForeColor = Theme.DialogTextSecondary, AutoSize = true, Margin = new Padding(0, 4, 6, 4) }, 0, row);
+                t.Controls.Add(new Label { Text = v1 ?? "-", Font = Theme.DialogInputFont, ForeColor = Theme.DialogTextPrimary, AutoSize = true, MaximumSize = new Size(210, 0), Margin = new Padding(0, 4, 10, 4) }, 1, row);
+                t.Controls.Add(new Label { Text = l2, Font = Theme.DialogLabelFont, ForeColor = Theme.DialogTextSecondary, AutoSize = true, Margin = new Padding(0, 4, 6, 4) }, 2, row);
+                t.Controls.Add(new Label { Text = v2 ?? "-", Font = Theme.DialogInputFont, ForeColor = Theme.DialogTextPrimary, AutoSize = true, MaximumSize = new Size(210, 0), Margin = new Padding(0, 4, 0, 4) }, 3, row);
+            }
+
+            protected override Task<bool> OnSubmitAsync() => Task.FromResult(true);
         }
     }
 }

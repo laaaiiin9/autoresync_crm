@@ -17,7 +17,7 @@ namespace AutoResync.Views.Tenant.Feedback
 {
     public partial class FeedbackPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<FeedbackDto> _service;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;
@@ -30,6 +30,14 @@ namespace AutoResync.Views.Tenant.Feedback
         public FeedbackPage()
         {
             InitializeComponent();
+            dgvFeedback.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "colCreatedAt",
+                HeaderText = "Created Date",
+                DataPropertyName = "CreatedAt",
+                FillWeight = 95F,
+                ReadOnly = true
+            });
             if (cboRecordScope.Items.Count > 0) cboRecordScope.SelectedIndex = 0;
             if (cboRating.Items.Count > 0) cboRating.SelectedIndex = 0;
             cboBranch.Items.Add(new LookupItem { Value = string.Empty, Label = "All Branches" });

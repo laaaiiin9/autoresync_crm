@@ -268,6 +268,10 @@ namespace AutoResync.Views.Tenant.Loyalty
                             Subtitle = "Tracks returning vs. one-time and at-risk customers to evaluate loyalty & discount retention impact.",
                             PrimarySeriesName = string.IsNullOrWhiteSpace(retention.Data.PrimarySeriesName) ? "Customers" : retention.Data.PrimarySeriesName,
                             SecondarySeriesName = retention.Data.SecondarySeriesName,
+                            WhatItRepresents = retention.Data.WhatItRepresents,
+                            CurrentAnalysis = retention.Data.CurrentAnalysis,
+                            Observations = retention.Data.Observations != null ? new List<string>(retention.Data.Observations) : new List<string>(),
+                            Recommendations = retention.Data.Recommendations != null ? new List<BiRecommendedActionDto>(retention.Data.Recommendations) : new List<BiRecommendedActionDto>(),
                             Points = retention.Data.Points
                         };
                     }
@@ -292,12 +296,260 @@ namespace AutoResync.Views.Tenant.Loyalty
 
                 if (chartData != null)
                 {
+                    EnrichRetentionChartInsights(chartData);
                     _retentionLineChart.RenderChart(chartData, SeriesChartType.Line);
+                    BiChartResponseDto captured = chartData;
+                    _retentionLineChart.AttachInteractiveClick(
+                        () => ShowRetentionChartDetailModal(captured),
+                        (pt, idx) => ShowRetentionChartDetailModal(captured, pt));
                 }
             }
             catch
             {
                 // Resilient if chart endpoint fails
+            }
+        }
+
+        private void EnrichRetentionChartInsights(BiChartResponseDto chart)
+        {
+            if (chart == null) return;
+
+            if (string.IsNullOrWhiteSpace(chart.WhatItRepresents))
+            {
+                chart.WhatItRepresents =
+                    "Measures how effectively your automotive repair shop retains customers over time by tracking returning customers, one-time visitors, and inactive (90+ day at-risk) accounts.";
+            }
+
+            if (string.IsNullOrWhiteSpace(chart.CurrentAnalysis))
+            {
+                if (_latestSnapshot != null)
+                {
+                    chart.CurrentAnalysis = string.Format(
+                        "Current retention stands at {0:0.#}% ({1} returning vs. {2} one-time out of {3} total customers), with {4} customer(s) inactive for 90+ days.",
+                        _latestSnapshot.ReturningCustomerRatePercent,
+                        _latestSnapshot.ReturningCustomersCount,
+                        _latestSnapshot.OneTimeCustomersCount,
+                        _latestSnapshot.TotalCustomersCount,
+                        _latestSnapshot.InactiveCustomers90DaysCount);
+                }
+                else
+                {
+                    chart.CurrentAnalysis = chart.Subtitle;
+                }
+            }
+
+            if (chart.Observations == null || chart.Observations.Count == 0)
+            {
+                chart.Observations = new List<string>();
+                if (_latestSnapshot != null)
+                {
+                    chart.Observations.Add(string.Format("Returning customers: {0} ({1:0.#}% return rate).",
+                        _latestSnapshot.ReturningCustomersCount, _latestSnapshot.ReturningCustomerRatePercent));
+                    chart.Observations.Add(string.Format("One-time customers eligible for follow-up offers: {0}.",
+                        _latestSnapshot.OneTimeCustomersCount));
+                    if (_latestSnapshot.InactiveCustomers90DaysCount > 0)
+                        chart.Observations.Add(string.Format("{0} customer(s) have had no repair visit in 90+ days and are at risk of churning.",
+                            _latestSnapshot.InactiveCustomers90DaysCount));
+                }
+            }
+
+            if (chart.Recommendations == null || chart.Recommendations.Count == 0)
+            {
+                chart.Recommendations = new List<BiRecommendedActionDto>();
+                if (_latestSnapshot != null && _latestSnapshot.InactiveCustomers90DaysCount > 0)
+                {
+                    chart.Recommendations.Add(new BiRecommendedActionDto
+                    {
+                        ActionKey = "CreateDiscount",
+                        ButtonText = "Create Win-Back Promotion",
+                        RecommendationTitle = "Re-engage At-Risk Customers (90+ Days)",
+                        Rationale = string.Format("Launch a targeted win-back discount for {0} inactive customer(s) who have not visited in 90+ days.",
+                            _latestSnapshot.InactiveCustomers90DaysCount),
+                        BiBasis = "Customer Retention Rate",
+                        BiFinding = chart.CurrentAnalysis,
+                        ExpectedOutcome = "Bring inactive customers back for maintenance and improve returning customer rate.",
+                        SuggestedName = "Win-Back 10% Off",
+                        SuggestedPromoCode = "WINBACK10",
+                        DiscountType = "Percentage",
+                        SuggestedDiscountValue = 10m,
+                        TargetCustomerSegment = "Inactive 90+ Days"
+                    });
+                }
+                chart.Recommendations.Add(new BiRecommendedActionDto
+                {
+                    ActionKey = "LoyaltyBoost",
+                    ButtonText = "Open Loyalty Programs",
+                    RecommendationTitle = "Convert One-Time Customers with Loyalty Points",
+                    Rationale = "Reward first-time customers with bonus loyalty points on their next PMS or repair visit to increase repeat visits."
+                });
+            }
+        }
+
+        private static bool IsCallerOwner
+        {
+            get
+            {
+                return UserSession.Roles != null &&
+                       UserSession.Roles.Any(r => string.Equals(r, "Owner", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private static bool IsCallerManager
+        {
+            get
+            {
+                return UserSession.Roles != null &&
+                       UserSession.Roles.Any(r => string.Equals(r, "Manager", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private void ShowRetentionChartDetailModal(BiChartResponseDto chart, ChartPointDto selectedPoint = null)
+        {
+            if (chart == null) return;
+            var rows = new List<PlatformKpiDetailRowDto>();
+            string primary = string.IsNullOrWhiteSpace(chart.PrimarySeriesName) ? "Customers" : chart.PrimarySeriesName;
+            bool hasSecondary = !string.IsNullOrWhiteSpace(chart.SecondarySeriesName);
+            string col4Header = hasSecondary ? chart.SecondarySeriesName : "Share (%)";
+
+            foreach (ChartPointDto p in chart.Points ?? new List<ChartPointDto>())
+            {
+                string col4 = hasSecondary
+                    ? p.SecondaryValue.ToString("N2")
+                    : (p.Percentage > 0 ? p.Percentage.ToString("0.0") + "%" : "-");
+                rows.Add(new PlatformKpiDetailRowDto
+                {
+                    Col1 = p.Label ?? "-",
+                    Col2 = primary,
+                    Col3 = p.Value.ToString("N0"),
+                    Col4 = col4
+                });
+            }
+
+            string pointHighlight = selectedPoint != null
+                ? string.Format("{0}: {1:N0}{2}",
+                    selectedPoint.Label,
+                    selectedPoint.Value,
+                    hasSecondary ? string.Format(" ({0}: {1:N0})", chart.SecondarySeriesName, selectedPoint.SecondaryValue) : string.Empty)
+                : null;
+
+            bool canCreatePromo = !UserSession.IsStarterPlan && (IsCallerOwner || IsCallerManager);
+
+            BiRecommendedActionDto discountRec = null;
+            if (chart.Recommendations != null)
+            {
+                discountRec = chart.Recommendations.FirstOrDefault(r =>
+                    string.Equals(r.ActionKey, "CreateDiscount", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.ActionKey, "WinBack", StringComparison.OrdinalIgnoreCase));
+            }
+
+            Action onCreatePromo = canCreatePromo
+                ? (Action)(() => OpenCreatePromotionModal(chart, discountRec, selectedPoint))
+                : null;
+
+            Action<BiRecommendedActionDto> onRecSelected = rec =>
+            {
+                if (rec == null) return;
+                if ((string.Equals(rec.ActionKey, "CreateDiscount", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(rec.ActionKey, "WinBack", StringComparison.OrdinalIgnoreCase))
+                    && canCreatePromo)
+                {
+                    OpenCreatePromotionModal(chart, rec, selectedPoint);
+                }
+                else if (string.Equals(rec.ActionKey, "LoyaltyBoost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rec.ActionKey, "CreateLoyalty", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (tabControl != null) tabControl.SelectedTab = tabLoyalty;
+                }
+                else if (string.Equals(rec.ActionKey, "WinBack", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (tabControl != null) tabControl.SelectedTab = tabCustomers;
+                }
+                else if (tabControl != null)
+                {
+                    tabControl.SelectedTab = tabDiscounts;
+                }
+            };
+
+            using (var dlg = new DrilldownTableModal(
+                (chart.Title ?? "Customer Retention") + " - Full Breakdown",
+                new[] { "Category / Period", "Primary Metric", "Value", col4Header },
+                rows,
+                string.IsNullOrWhiteSpace(chart.CurrentAnalysis) ? chart.Subtitle : chart.CurrentAnalysis,
+                chart.WhatItRepresents,
+                chart.Observations,
+                chart.Recommendations,
+                onRecSelected,
+                pointHighlight,
+                onCreatePromo,
+                IsCallerOwner ? "Create Promotion" : "Propose Promotion"))
+            {
+                dlg.ShowDialog(FindForm());
+            }
+        }
+
+        private void OpenCreatePromotionModal(BiChartResponseDto chart, BiRecommendedActionDto rec, ChartPointDto selectedPoint)
+        {
+            if (_apiClient == null) return;
+
+            bool isOwner = IsCallerOwner;
+            string modalTitle = isOwner ? "Create Discount Promotion" : "Propose Discount Promotion";
+            string saveBtn = isOwner ? "Create" : "Submit proposal";
+            string infoBanner = isOwner
+                ? "This promotion is backed by Retention Analytics and will be approved automatically."
+                : "This promotion proposal will be sent to the Owner for approval.";
+
+            string biBasis = rec != null && !string.IsNullOrWhiteSpace(rec.BiBasis)
+                ? rec.BiBasis
+                : "Customer Retention Rate";
+            string finding = rec != null && !string.IsNullOrWhiteSpace(rec.BiFinding)
+                ? rec.BiFinding
+                : (!string.IsNullOrWhiteSpace(chart?.CurrentAnalysis) ? chart.CurrentAnalysis : (chart?.Subtitle ?? string.Empty));
+
+            if (selectedPoint != null && !string.IsNullOrWhiteSpace(selectedPoint.Label))
+            {
+                string ptNote = string.Format("Selected chart point: {0} ({1:N0}).", selectedPoint.Label, selectedPoint.Value);
+                finding = string.IsNullOrWhiteSpace(finding) ? ptNote : ptNote + " " + finding;
+            }
+
+            var prefill = new DiscountPromotionDto
+            {
+                PromoCode = rec != null && !string.IsNullOrWhiteSpace(rec.SuggestedPromoCode)
+                    ? rec.SuggestedPromoCode
+                    : "RET-" + DateTime.Now.ToString("MMdd"),
+                Name = rec != null && !string.IsNullOrWhiteSpace(rec.SuggestedName)
+                    ? rec.SuggestedName
+                    : (selectedPoint != null ? selectedPoint.Label + " Retention Promo" : "Win-Back 10% Off"),
+                DiscountValue = rec != null && rec.SuggestedDiscountValue >= 1m && rec.SuggestedDiscountValue <= 100m
+                    ? rec.SuggestedDiscountValue
+                    : 10m,
+                MinimumSpend = rec != null ? rec.SuggestedMinimumSpend : null,
+                EligibilityCriteria = rec != null && !string.IsNullOrWhiteSpace(rec.TargetCustomerSegment)
+                    ? rec.TargetCustomerSegment
+                    : "Inactive 90+ Days",
+                ValidFrom = DateTime.Today,
+                ValidUntil = DateTime.Today.AddMonths(2),
+                BiBasis = biBasis,
+                BiFinding = finding
+            };
+
+            var crudService = new TenantCrudApiService<DiscountPromotionDto>(_apiClient, "api/retention/discounts");
+            using (var modal = new DiscountPromotionModal(
+                modalTitle,
+                saveBtn,
+                infoBanner,
+                prefill,
+                async payload => { await crudService.CreateAsync(payload); },
+                isEdit: false))
+            {
+                if (modal.ShowDialog(FindForm()) == DialogResult.OK)
+                {
+                    _notify?.Invoke(
+                        isOwner ? "Discount promotion created and activated." : "Discount promotion proposal submitted for Owner approval.",
+                        ToastLevel.Success);
+                    if (tabControl != null) tabControl.SelectedTab = tabDiscounts;
+                    if (_discountsTabPage != null)
+                        _ = _discountsTabPage.RefreshDataAsync();
+                }
             }
         }
 
@@ -606,7 +858,7 @@ namespace AutoResync.Views.Tenant.Loyalty
     /// </summary>
     internal sealed class CustomerLoyaltyTabPage : BaseModulePage
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantLookupService _lookups;
         private readonly Action<string, ToastLevel> _notify;

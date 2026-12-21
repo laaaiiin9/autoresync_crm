@@ -15,7 +15,7 @@ namespace AutoResync.Views.Platform.Subscriptions
 {
     public partial class SubscriptionPlansPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<SubscriptionPlanDto> _service;
         private readonly Action<string, ToastLevel> _notify;
         private List<SubscriptionPlanDto> _currentItems = new List<SubscriptionPlanDto>();

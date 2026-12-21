@@ -18,7 +18,7 @@ namespace AutoResync.Views.Tenant.Branches
 {
     public partial class BranchesPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantCrudApiService<BranchDto> _service;
         private readonly Action<string, ToastLevel> _notify;

@@ -33,6 +33,8 @@ namespace AutoResync.Controls.Modals
         public bool InitialChecked { get; set; }
         public bool IsPhone { get; set; }
         public bool IsAddress { get; set; }
+        public bool IsDate { get; set; }
+        public bool IsDateOptional { get; set; }
         public bool IsReadOnly { get; set; }
         public string[] Options { get; set; }
         public List<LookupItem> LookupOptions { get; set; }
@@ -156,6 +158,30 @@ namespace AutoResync.Controls.Modals
                     inputControl = phone;
                     frameHeight = 46;
                 }
+                else if (spec.IsDate)
+                {
+                    var dtp = new DateTimePicker
+                    {
+                        Format = DateTimePickerFormat.Custom,
+                        CustomFormat = "MMMM dd, yyyy",
+                        ShowCheckBox = spec.IsDateOptional,
+                        Font = Theme.DialogInputFont
+                    };
+                    DateTime parsedDate;
+                    if (!string.IsNullOrWhiteSpace(spec.InitialValue) && DateTime.TryParse(spec.InitialValue, out parsedDate))
+                    {
+                        dtp.Value = parsedDate;
+                        if (spec.IsDateOptional) dtp.Checked = true;
+                    }
+                    else
+                    {
+                        dtp.Value = DateTime.Today;
+                        if (spec.IsDateOptional) dtp.Checked = false;
+                    }
+                    dtp.ValueChanged += (s, e) => MarkDirty();
+                    inputControl = dtp;
+                    frameHeight = 42;
+                }
                 else if (spec.IsAddress || IsAddressKey(spec.Key))
                 {
                     var addr = new AddressInputControl();
@@ -216,6 +242,12 @@ namespace AutoResync.Controls.Modals
                     return err;
                 return null;
             }
+            if (ctrl is DateTimePicker dtp)
+            {
+                if (spec.Required && dtp.ShowCheckBox && !dtp.Checked)
+                    return spec.Label + " is required.";
+                return null;
+            }
             if (ctrl is ComboBox cbo)
             {
                 if (spec.Required && cbo.SelectedItem == null)
@@ -243,6 +275,7 @@ namespace AutoResync.Controls.Modals
                 else if (ctrl is SearchableDropdown dd) val = dd.SelectedValue;
                 else if (ctrl is PhoneInputControl phone) val = phone.PhoneNumberE164;
                 else if (ctrl is AddressInputControl addr) val = addr.ComposedAddress;
+                else if (ctrl is DateTimePicker dtp) val = (!dtp.ShowCheckBox || dtp.Checked) ? dtp.Value.Date.ToString("yyyy-MM-dd") : string.Empty;
                 else if (ctrl is ComboBox cbo) val = cbo.SelectedItem != null ? cbo.SelectedItem.ToString() : string.Empty;
                 else val = (ctrl.Text ?? string.Empty).Trim();
 

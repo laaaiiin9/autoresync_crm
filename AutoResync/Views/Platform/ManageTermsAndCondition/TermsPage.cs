@@ -15,7 +15,7 @@ namespace AutoResync.Views.Platform.Terms
 {
     public partial class TermsPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly TenantCrudApiService<TermsVersionDto> _service;
         private readonly Action<string, ToastLevel> _notify;
         private List<TermsVersionDto> _currentItems = new List<TermsVersionDto>();

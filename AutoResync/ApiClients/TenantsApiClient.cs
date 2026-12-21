@@ -84,6 +84,12 @@ namespace AutoResync.ApiClients
                 request);
         }
 
+        public Task<TenantCloudDatabaseConfigDto> GetCloudDatabaseAsync(int id)
+        {
+            return _apiClient.GetJsonAsync<TenantCloudDatabaseConfigDto>(
+                "api/platform/tenants/" + id + "/cloud-database");
+        }
+
         public Task<TenantMigrationExecutionResponseDto> ConfigureCloudDatabaseAsync(
             int id,
             ConfigureTenantCloudDatabaseRequestDto request)

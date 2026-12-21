@@ -28,11 +28,173 @@ public sealed class ReportService : IReportService
 
         return reportType.ToLowerInvariant() switch
         {
+            "overall-branch" => await BuildOverallBranchReportAsync(start, end, filter.BranchId, ct),
             "payment-history" or "revenue-summary" => await BuildPaymentHistoryAsync(start, end, filter.BranchId, ct),
             "outstanding-payments" => await BuildOutstandingPaymentsAsync(start, end, filter.BranchId, ct),
             "repair-summary" => await BuildRepairSummaryAsync(start, end, filter.BranchId, ct),
             "equipment-availability" => await BuildEquipmentReportAsync(start, end, filter.BranchId, ct),
             _ => await BuildPaymentHistoryAsync(start, end, filter.BranchId, ct)
+        };
+    }
+
+    private async Task<DetailedReportResponseDto> BuildOverallBranchReportAsync(DateTime start, DateTime end, int? branchId, CancellationToken ct)
+    {
+        var branchQ = _db.Branches.AsNoTracking().Where(b => !b.IsDeleted);
+        if (_ctx.AuthorizedBranchIds.Count > 0) branchQ = branchQ.Where(b => _ctx.AuthorizedBranchIds.Contains(b.Id));
+        if (branchId.HasValue) branchQ = branchQ.Where(b => b.Id == branchId.Value);
+        var branches = await branchQ.OrderBy(b => b.Name).ToListAsync(ct);
+        var branchIds = branches.Select(b => b.Id).ToHashSet();
+
+        var jobs = await _db.RepairJobs
+            .Include(j => j.Branch).Include(j => j.Customer).Include(j => j.Vehicle)
+            .AsNoTracking()
+            .Where(j => branchIds.Contains(j.BranchId) && j.CreatedAt >= start && j.CreatedAt <= end)
+            .OrderByDescending(j => j.CreatedAt)
+            .ToListAsync(ct);
+
+        var payments = await _db.Payments
+            .Include(p => p.Branch).Include(p => p.Customer).Include(p => p.RepairJob)
+            .AsNoTracking()
+            .Where(p => branchIds.Contains(p.BranchId) && p.PaidAt >= start && p.PaidAt <= end)
+            .OrderByDescending(p => p.PaidAt)
+            .ToListAsync(ct);
+
+        var customers = await _db.Customers.AsNoTracking()
+            .Where(c => branchIds.Contains(c.BranchId))
+            .Select(c => c.BranchId)
+            .ToListAsync(ct);
+
+        var inquiries = await _db.CustomerInquiries
+            .Include(i => i.Branch)
+            .AsNoTracking()
+            .Where(i => branchIds.Contains(i.BranchId) && i.CreatedAt >= start && i.CreatedAt <= end)
+            .OrderByDescending(i => i.CreatedAt)
+            .ToListAsync(ct);
+
+        var equipment = await _db.Equipment
+            .Include(e => e.Branch)
+            .AsNoTracking()
+            .Where(e => branchIds.Contains(e.BranchId))
+            .OrderBy(e => e.Name)
+            .ToListAsync(ct);
+
+        var feedback = await _db.CustomerFeedback
+            .Include(f => f.Branch).Include(f => f.Customer)
+            .AsNoTracking()
+            .Where(f => branchIds.Contains(f.BranchId) && f.CreatedAt >= start && f.CreatedAt <= end)
+            .OrderByDescending(f => f.CreatedAt)
+            .ToListAsync(ct);
+
+        var rows = new List<DetailedReportRowDto>();
+        decimal grandRev = 0m;
+        decimal grandOut = 0m;
+
+        foreach (var b in branches)
+        {
+            var bJobs = jobs.Where(j => j.BranchId == b.Id).ToList();
+            int completed = bJobs.Count(j => j.Status == RepairJobStatus.Completed);
+            decimal rev = payments.Where(p => p.BranchId == b.Id && (p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial)).Sum(p => p.Amount);
+            decimal jobVal = bJobs.Where(j => j.Status != RepairJobStatus.Cancelled).Sum(j => j.TotalCost);
+            decimal outstanding = Math.Max(0m, jobVal - rev);
+            int custCount = customers.Count(id => id == b.Id);
+            int inqCount = inquiries.Count(i => i.BranchId == b.Id);
+            int eqAvail = equipment.Where(e => e.BranchId == b.Id).Sum(e => e.AvailableQuantity);
+            int eqTotal = equipment.Where(e => e.BranchId == b.Id).Sum(e => e.TotalQuantity);
+            int compCount = feedback.Count(f => f.BranchId == b.Id && f.IsComplaint);
+
+            grandRev += rev;
+            grandOut += outstanding;
+
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = b.Name,
+                Col2 = "Branch Overview",
+                Col3 = b.Code ?? $"BR-{b.Id}",
+                Col4 = $"{start:MMM dd} - {end:MMM dd, yyyy}",
+                Col5 = $"Jobs: {completed}/{bJobs.Count} completed | Customers: {custCount} | Inquiries: {inqCount} | Equipment: {eqAvail}/{eqTotal} avail | Complaints: {compCount} | Outstanding: ₱{outstanding:N2}",
+                NumericValue = rev
+            });
+        }
+
+        foreach (var p in payments)
+        {
+            var custName = p.Customer != null ? $"{p.Customer.FirstName} {p.Customer.LastName}".Trim() : "-";
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = p.Branch?.Name ?? "-",
+                Col2 = "Payment",
+                Col3 = p.ReferenceNumber,
+                Col4 = p.PaidAt.ToString("MMM dd, yyyy"),
+                Col5 = $"Customer: {custName} | Job: {p.RepairJob?.JobNumber ?? "-"} | Method: {p.PaymentMethod} | Status: {p.Status}",
+                NumericValue = (p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Partial) ? p.Amount : 0m
+            });
+        }
+
+        foreach (var j in jobs)
+        {
+            var custName = j.Customer != null ? $"{j.Customer.FirstName} {j.Customer.LastName}".Trim() : "-";
+            var plate = j.Vehicle != null ? $"{j.Vehicle.PlateNumber} {j.Vehicle.Make} {j.Vehicle.Model}".Trim() : "-";
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = j.Branch?.Name ?? "-",
+                Col2 = "Repair Job",
+                Col3 = j.JobNumber,
+                Col4 = j.CreatedAt.ToString("MMM dd, yyyy"),
+                Col5 = $"Customer: {custName} | Vehicle: {plate} | Issue: {j.ReportedIssue} | Status: {j.Status}",
+                NumericValue = j.TotalCost
+            });
+        }
+
+        foreach (var inq in inquiries)
+        {
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = inq.Branch?.Name ?? "-",
+                Col2 = "Inquiry",
+                Col3 = inq.ReferenceNumber,
+                Col4 = inq.CreatedAt.ToString("MMM dd, yyyy"),
+                Col5 = $"Contact: {inq.ContactName} ({inq.ContactNumber}) | Subject: {inq.Subject} | Status: {inq.Status} | {(inq.CustomerId.HasValue ? "Converted" : "Lead")}",
+                NumericValue = 0m
+            });
+        }
+
+        foreach (var eq in equipment)
+        {
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = eq.Branch?.Name ?? "-",
+                Col2 = "Equipment",
+                Col3 = eq.EquipmentCode,
+                Col4 = eq.CreatedAt.ToString("MMM dd, yyyy"),
+                Col5 = $"{eq.Name} ({eq.Category}) | Condition: {eq.Condition} | Status: {eq.Status} | Units: {eq.AvailableQuantity}/{eq.TotalQuantity} available",
+                NumericValue = 0m
+            });
+        }
+
+        foreach (var f in feedback)
+        {
+            var custName = f.Customer != null ? $"{f.Customer.FirstName} {f.Customer.LastName}".Trim() : "-";
+            rows.Add(new DetailedReportRowDto
+            {
+                Col1 = f.Branch?.Name ?? "-",
+                Col2 = f.IsComplaint ? "Complaint" : "Feedback",
+                Col3 = f.ReferenceNumber,
+                Col4 = f.CreatedAt.ToString("MMM dd, yyyy"),
+                Col5 = $"Customer: {custName} | Subject: {f.Subject} | Category: {f.Category} | Status: {f.Status}{(f.Rating.HasValue ? $" | Rating: {f.Rating.Value}/5" : "")}",
+                NumericValue = 0m
+            });
+        }
+
+        return new DetailedReportResponseDto
+        {
+            ReportTitle = "Overall Branch Report (All Modules)",
+            Description = "Complete cross-module operational and financial report per branch.",
+            StartDate = start,
+            EndDate = end,
+            Headers = new[] { "Branch", "Module", "Reference", "Date", "Full Details", "Amount (₱)" },
+            Rows = rows,
+            TotalAmount = grandRev,
+            SummaryText = $"{branches.Count} branch(es) | {rows.Count} total record(s) | {jobs.Count} jobs, {payments.Count} payments, {inquiries.Count} inquiries, {equipment.Count} equipment, {feedback.Count} feedback/complaints | Net Revenue: ₱{grandRev:N2} | Outstanding: ₱{grandOut:N2}"
         };
     }
 

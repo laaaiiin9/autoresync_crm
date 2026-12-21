@@ -399,6 +399,65 @@ public sealed class TenantManagementService : ITenantManagementService
         };
     }
 
+    public async Task<TenantCloudDatabaseConfigDto> GetCloudDatabaseConfigAsync(
+        int tenantId,
+        CancellationToken cancellationToken = default)
+    {
+        var exists = await _platformDbContext.Tenants.AsNoTracking()
+            .AnyAsync(t => t.Id == tenantId, cancellationToken);
+        if (!exists) throw new NotFoundException("Tenant", tenantId);
+
+        var endpoint = await _platformDbContext.TenantDatabaseEndpoints
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.TenantId == tenantId
+                    && x.Environment == AutoResync.domain.Enums.DatabaseEnvironment.Cloud,
+                cancellationToken);
+
+        if (endpoint != null && !string.IsNullOrWhiteSpace(endpoint.EncryptedConnectionString))
+        {
+            string plain = _connectionResolver.UnprotectConnectionString(endpoint.EncryptedConnectionString);
+            return new TenantCloudDatabaseConfigDto
+            {
+                TenantId = tenantId,
+                IsConfigured = true,
+                DatabaseName = endpoint.DatabaseName ?? string.Empty,
+                ServerHost = endpoint.ServerHost ?? string.Empty,
+                ConnectionString = plain,
+                IsProvisioned = endpoint.IsProvisioned,
+                CurrentSchemaVersion = endpoint.CurrentSchemaVersion,
+                ProvisionedAt = endpoint.ProvisionedAt
+            };
+        }
+
+        var primaryConn = await _platformDbContext.TenantDatabaseConnections
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == tenantId, cancellationToken);
+
+        if (primaryConn != null && !string.IsNullOrWhiteSpace(primaryConn.EncryptedConnectionString))
+        {
+            string plain = _connectionResolver.UnprotectConnectionString(primaryConn.EncryptedConnectionString);
+            var builder = new SqlConnectionStringBuilder(plain);
+            return new TenantCloudDatabaseConfigDto
+            {
+                TenantId = tenantId,
+                IsConfigured = true,
+                DatabaseName = !string.IsNullOrWhiteSpace(primaryConn.DatabaseName) ? primaryConn.DatabaseName : builder.InitialCatalog,
+                ServerHost = builder.DataSource ?? string.Empty,
+                ConnectionString = plain,
+                IsProvisioned = primaryConn.IsProvisioned,
+                CurrentSchemaVersion = primaryConn.CurrentSchemaVersion,
+                ProvisionedAt = primaryConn.ProvisionedAt
+            };
+        }
+
+        return new TenantCloudDatabaseConfigDto
+        {
+            TenantId = tenantId,
+            IsConfigured = false
+        };
+    }
+
     public async Task<TenantMigrationExecutionResponseDto> ConfigureCloudDatabaseAsync(
         int tenantId,
         ConfigureTenantCloudDatabaseRequestDto request,

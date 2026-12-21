@@ -2,7 +2,12 @@ using System.Data;
 using System.Text.Json;
 using AutoResync.api.DTOs.Tenant;
 using AutoResync.api.Interfaces.Tenant;
+using AutoResync.domain.Entities.Tenant.Branches;
 using AutoResync.domain.Entities.Tenant.Customers;
+using AutoResync.domain.Entities.Tenant.Equipment;
+using AutoResync.domain.Entities.Tenant.Loyalty;
+using AutoResync.domain.Entities.Tenant.Payments;
+using AutoResync.domain.Entities.Tenant.Retention;
 using AutoResync.domain.Entities.Tenant.Synchronization;
 using AutoResync.domain.Enums;
 using AutoResync.domain.Exceptions;
@@ -158,6 +163,13 @@ public sealed class SyncService : ISyncService
             };
 
             _db.SyncInbox.Add(inboxItem);
+            if (!replayedByApi && applyResult.Status == SyncStatus.Synced)
+            {
+                // Flush each applied business event inside the transaction so subsequent
+                // events in the same batch (e.g. Create then Update, or Customer then Vehicle)
+                // can query the newly inserted row without hitting duplicate key errors.
+                await _db.SaveChangesAsync(ct);
+            }
             if (applyResult.Status == SyncStatus.Conflict)
             {
                 _db.SyncConflicts.Add(new SyncConflict
@@ -213,7 +225,9 @@ public sealed class SyncService : ISyncService
 
     private static bool IsSupportedOperation(string operation) =>
         operation.Equals("Create", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("Insert", StringComparison.OrdinalIgnoreCase)
         || operation.Equals("Update", StringComparison.OrdinalIgnoreCase)
+        || operation.Equals("Delete", StringComparison.OrdinalIgnoreCase)
         || operation.Equals("SoftDelete", StringComparison.OrdinalIgnoreCase)
         || operation.Equals("Restore", StringComparison.OrdinalIgnoreCase)
         || operation.Equals("Archive", StringComparison.OrdinalIgnoreCase);
@@ -242,6 +256,20 @@ public sealed class SyncService : ISyncService
             return await TryApplyRepairJobEventAsync(ev, cancellationToken);
         if (ev.EntityName.Equals("inquiry-conversions", StringComparison.OrdinalIgnoreCase))
             return await TryApplyInquiryConversionEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("branches", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyBranchEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("inquiries", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyInquiryEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("equipment", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyEquipmentEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("feedback", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyFeedbackEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("payments", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyPaymentEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("loyalty-programs", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyLoyaltyProgramEventAsync(ev, cancellationToken);
+        if (ev.EntityName.Equals("discounts", StringComparison.OrdinalIgnoreCase))
+            return await TryApplyDiscountEventAsync(ev, cancellationToken);
 
         if (!ev.EntityName.Equals("customers", StringComparison.OrdinalIgnoreCase))
             return SyncApplyResult.Pending;
@@ -269,7 +297,7 @@ public sealed class SyncService : ISyncService
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(x => x.SyncId == payload.SyncId, cancellationToken);
 
-        if (ev.Operation.Equals("Create", StringComparison.OrdinalIgnoreCase)
+        if ((ev.Operation.Equals("Create", StringComparison.OrdinalIgnoreCase) || ev.Operation.Equals("Insert", StringComparison.OrdinalIgnoreCase))
             && customer is null)
         {
             customer = new Customer { SyncId = payload.SyncId };
@@ -278,6 +306,11 @@ public sealed class SyncService : ISyncService
         else if (customer is null)
         {
             return SyncApplyResult.Conflict("The cloud customer record does not exist.");
+        }
+        else if (ev.Operation.Equals("Update", StringComparison.OrdinalIgnoreCase)
+            && (customer.UpdatedAt ?? customer.CreatedAt) > ev.OccurredAtUtc.AddSeconds(2))
+        {
+            return SyncApplyResult.Conflict("Cloud customer record was modified more recently than this local update.");
         }
 
         customer.BranchId = payload.BranchId;
@@ -684,6 +717,20 @@ public sealed class SyncService : ISyncService
             ?? throw new NotFoundException(nameof(SyncConflict), conflictId);
 
         string strategy = string.IsNullOrWhiteSpace(request.ResolutionStrategy) ? "KeepServer" : request.ResolutionStrategy.Trim();
+        if (strategy.Equals("KeepLocal", StringComparison.OrdinalIgnoreCase))
+        {
+            var replayEv = new SyncEventItemDto
+            {
+                EventId = Guid.NewGuid(),
+                EntityName = conflict.EntityName,
+                EntitySyncId = conflict.EntitySyncId,
+                Operation = "Update",
+                PayloadJson = conflict.LocalPayloadJson,
+                OccurredAtUtc = DateTime.UtcNow.AddMinutes(1)
+            };
+            await TryApplyBusinessEventAsync(replayEv, ct);
+        }
+
         conflict.IsResolved = true;
         conflict.ResolutionStrategy = strategy;
         conflict.ResolvedAt = DateTime.UtcNow;
@@ -706,5 +753,226 @@ public sealed class SyncService : ISyncService
             ResolvedAt = conflict.ResolvedAt,
             CreatedAt = conflict.CreatedAt
         };
+    }
+
+    private async Task<int> ResolveCloudBranchIdAsync(int fallbackBranchId, CancellationToken ct)
+    {
+        if (fallbackBranchId > 0 && await _db.Branches.AsNoTracking().AnyAsync(b => b.Id == fallbackBranchId && !b.IsDeleted, ct))
+            return fallbackBranchId;
+        return await _db.Branches.AsNoTracking().Where(b => !b.IsDeleted).OrderBy(b => b.Id).Select(b => b.Id).FirstOrDefaultAsync(ct);
+    }
+
+    private async Task<SyncApplyResult> TryApplyBranchEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        var entity = await _db.Branches.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new Branch { SyncId = ev.EntitySyncId };
+            _db.Branches.Add(entity);
+        }
+        entity.Name = r.TryGetProperty("Name", out var n) ? n.GetString() ?? "Branch" : entity.Name;
+        entity.Code = r.TryGetProperty("Code", out var c) ? c.GetString() ?? ("BR-" + Random.Shared.Next(1000, 9999)) : entity.Code;
+        entity.Address = r.TryGetProperty("Address", out var a) ? a.GetString() ?? string.Empty : entity.Address;
+        entity.ContactNumber = r.TryGetProperty("ContactNumber", out var p) ? p.GetString() ?? string.Empty : entity.ContactNumber;
+        entity.Email = r.TryGetProperty("Email", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : entity.Email;
+        entity.IsActive = !r.TryGetProperty("IsActive", out var ia) || ia.GetBoolean();
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyInquiryEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        var entity = await _db.CustomerInquiries.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new CustomerInquiry { SyncId = ev.EntitySyncId };
+            _db.CustomerInquiries.Add(entity);
+        }
+        int bid = r.TryGetProperty("BranchId", out var b) && b.TryGetInt32(out int bv) ? bv : 0;
+        entity.BranchId = await ResolveCloudBranchIdAsync(bid, ct);
+        if (r.TryGetProperty("CustomerSyncId", out var csidEl) && csidEl.ValueKind == JsonValueKind.String
+            && Guid.TryParse(csidEl.GetString(), out Guid csid) && csid != Guid.Empty)
+        {
+            var cloudCust = await _db.Customers.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(c => c.SyncId == csid, ct);
+            if (cloudCust != null) entity.CustomerId = cloudCust.Id;
+        }
+        entity.ReferenceNumber = r.TryGetProperty("ReferenceNumber", out var rf) ? rf.GetString() ?? ("INQ-" + Random.Shared.Next(10000, 99999)) : entity.ReferenceNumber;
+        entity.ContactName = r.TryGetProperty("ContactName", out var cn) ? cn.GetString() ?? "Walk-In" : entity.ContactName;
+        entity.ContactNumber = r.TryGetProperty("ContactNumber", out var cp) ? cp.GetString() ?? string.Empty : entity.ContactNumber;
+        entity.ContactEmail = r.TryGetProperty("ContactEmail", out var ce) && ce.ValueKind == JsonValueKind.String ? ce.GetString() : entity.ContactEmail;
+        entity.Subject = r.TryGetProperty("Subject", out var sj) ? sj.GetString() ?? string.Empty : entity.Subject;
+        entity.Description = r.TryGetProperty("Description", out var ds) ? ds.GetString() ?? string.Empty : entity.Description;
+        entity.Status = r.TryGetProperty("Status", out var st) && st.TryGetInt32(out int sv) ? (InquiryStatus)sv : InquiryStatus.New;
+        if (r.TryGetProperty("Remarks", out var rm) && rm.ValueKind == JsonValueKind.String)
+            entity.Remarks = rm.GetString();
+        if (r.TryGetProperty("FollowUpDate", out var fud) && fud.ValueKind == JsonValueKind.String && DateTime.TryParse(fud.GetString(), out var parsedFud))
+            entity.FollowUpDate = parsedFud;
+        if (r.TryGetProperty("LastFollowedUpAt", out var lfu) && lfu.ValueKind == JsonValueKind.String && DateTime.TryParse(lfu.GetString(), out var parsedLfu))
+            entity.LastFollowedUpAt = parsedLfu;
+        if (r.TryGetProperty("FollowUpCount", out var fuc) && fuc.TryGetInt32(out int fucVal))
+            entity.FollowUpCount = Math.Max(entity.FollowUpCount, fucVal);
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyEquipmentEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        var entity = await _db.Equipment.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new Equipment { SyncId = ev.EntitySyncId };
+            _db.Equipment.Add(entity);
+        }
+        int bid = r.TryGetProperty("BranchId", out var b) && b.TryGetInt32(out int bv) ? bv : 0;
+        entity.BranchId = await ResolveCloudBranchIdAsync(bid, ct);
+        entity.EquipmentCode = r.TryGetProperty("EquipmentCode", out var ec) ? ec.GetString() ?? ("EQ-" + Random.Shared.Next(10000, 99999)) : entity.EquipmentCode;
+        entity.Name = r.TryGetProperty("Name", out var nm) ? nm.GetString() ?? "Tool" : entity.Name;
+        entity.Category = r.TryGetProperty("Category", out var cat) ? cat.GetString() ?? "General" : entity.Category;
+        entity.Condition = r.TryGetProperty("Condition", out var cond) ? cond.GetString() ?? "Good" : entity.Condition;
+        entity.Status = r.TryGetProperty("Status", out var st) && st.TryGetInt32(out int sv) ? (EquipmentStatus)sv : EquipmentStatus.Available;
+        entity.TotalQuantity = r.TryGetProperty("TotalQuantity", out var tq) && tq.TryGetInt32(out int tqv) ? tqv : 1;
+        entity.AvailableQuantity = r.TryGetProperty("AvailableQuantity", out var aq) && aq.TryGetInt32(out int aqv) ? aqv : entity.TotalQuantity;
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyFeedbackEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        Guid custSyncId = r.TryGetProperty("CustomerSyncId", out var cs) && cs.TryGetGuid(out Guid csg) ? csg : Guid.Empty;
+        var cust = await _db.Customers.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(c => c.SyncId == custSyncId, ct);
+        if (cust is null) return SyncApplyResult.Conflict("Referenced customer does not exist in cloud yet.");
+
+        var entity = await _db.CustomerFeedback.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new CustomerFeedback { SyncId = ev.EntitySyncId };
+            _db.CustomerFeedback.Add(entity);
+        }
+        int bid = r.TryGetProperty("BranchId", out var b) && b.TryGetInt32(out int bv) ? bv : cust.BranchId;
+        entity.BranchId = await ResolveCloudBranchIdAsync(bid, ct);
+        entity.CustomerId = cust.Id;
+        entity.ReferenceNumber = r.TryGetProperty("ReferenceNumber", out var rf) ? rf.GetString() ?? ("FB-" + Random.Shared.Next(10000, 99999)) : entity.ReferenceNumber;
+        entity.Category = r.TryGetProperty("Category", out var cat) ? cat.GetString() ?? "Service Quality" : entity.Category;
+        entity.IsComplaint = r.TryGetProperty("IsComplaint", out var ic) && ic.GetBoolean();
+        entity.Rating = r.TryGetProperty("Rating", out var rt) && rt.TryGetInt32(out int rtv) ? rtv : null;
+        entity.Subject = r.TryGetProperty("Subject", out var sj) ? sj.GetString() ?? string.Empty : entity.Subject;
+        entity.Comments = r.TryGetProperty("Comments", out var cm) ? cm.GetString() ?? string.Empty : entity.Comments;
+        entity.Status = r.TryGetProperty("Status", out var st) && st.TryGetInt32(out int sv) ? (FeedbackStatus)sv : FeedbackStatus.Open;
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyPaymentEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        Guid custSyncId = r.TryGetProperty("CustomerSyncId", out var cs) && cs.TryGetGuid(out Guid csg) ? csg : Guid.Empty;
+        Guid jobSyncId = r.TryGetProperty("RepairJobSyncId", out var js) && js.TryGetGuid(out Guid jsg) ? jsg : Guid.Empty;
+
+        var cust = await _db.Customers.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(c => c.SyncId == custSyncId, ct);
+        var job = await _db.RepairJobs.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(j => j.SyncId == jobSyncId, ct);
+        if (cust is null || job is null) return SyncApplyResult.Conflict("Referenced customer or repair job does not exist in cloud yet.");
+
+        var entity = await _db.Payments.FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        bool isNew = entity is null;
+        if (isNew)
+        {
+            entity = new Payment { SyncId = ev.EntitySyncId };
+            _db.Payments.Add(entity);
+        }
+        entity!.BranchId = job.BranchId;
+        entity.CustomerId = cust.Id;
+        entity.RepairJobId = job.Id;
+        entity.ReferenceNumber = r.TryGetProperty("ReferenceNumber", out var rf) ? rf.GetString() ?? ("PAY-" + Random.Shared.Next(10000, 99999)) : entity.ReferenceNumber;
+        entity.Amount = r.TryGetProperty("Amount", out var am) && am.TryGetDecimal(out decimal amv) ? amv : entity.Amount;
+        entity.PaymentMethod = r.TryGetProperty("PaymentMethod", out var pm) && pm.TryGetInt32(out int pmv) ? (PaymentMethod)pmv : PaymentMethod.Cash;
+        entity.Status = r.TryGetProperty("Status", out var st) && st.TryGetInt32(out int sv) ? (PaymentStatus)sv : PaymentStatus.Completed;
+        entity.PaidAt = r.TryGetProperty("PaidAt", out var pa) && pa.TryGetDateTime(out DateTime pav) ? pav : DateTime.UtcNow;
+        entity.Notes = r.TryGetProperty("Notes", out var nt) && nt.ValueKind == JsonValueKind.String ? nt.GetString() : entity.Notes;
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+
+        if (isNew)
+        {
+            await _db.SaveChangesAsync(ct);
+            string rcpNo = r.TryGetProperty("ReceiptNumber", out var rn) ? rn.GetString() ?? ("RCP-" + Random.Shared.Next(10000, 99999)) : ("RCP-" + Random.Shared.Next(10000, 99999));
+            _db.Receipts.Add(new Receipt
+            {
+                PaymentId = entity.Id,
+                ReceiptNumber = rcpNo,
+                IssuedAt = entity.PaidAt,
+                TotalAmount = entity.Amount,
+                CreatedBy = _tenantContext.UserId
+            });
+        }
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyLoyaltyProgramEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        var entity = await _db.LoyaltyPrograms.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new LoyaltyProgram { SyncId = ev.EntitySyncId };
+            _db.LoyaltyPrograms.Add(entity);
+        }
+        entity.Name = r.TryGetProperty("Name", out var nm) ? nm.GetString() ?? "Loyalty Program" : entity.Name;
+        entity.Description = r.TryGetProperty("Description", out var ds) && ds.ValueKind == JsonValueKind.String ? ds.GetString() : entity.Description;
+        entity.PointsPerCurrencyUnit = r.TryGetProperty("PointsPerCurrencyUnit", out var pp) && pp.TryGetDecimal(out decimal ppv) ? ppv : entity.PointsPerCurrencyUnit;
+        entity.CurrencyValuePerPoint = r.TryGetProperty("CurrencyValuePerPoint", out var cv) && cv.TryGetDecimal(out decimal cvv) ? cvv : entity.CurrencyValuePerPoint;
+        entity.MinimumRedeemablePoints = r.TryGetProperty("MinimumRedeemablePoints", out var mr) && mr.TryGetInt32(out int mrv) ? mrv : entity.MinimumRedeemablePoints;
+        entity.ValidFrom = r.TryGetProperty("ValidFrom", out var vf) && vf.TryGetDateTime(out DateTime vfv) ? vfv : DateTime.UtcNow.Date;
+        entity.ValidUntil = r.TryGetProperty("ValidUntil", out var vu) && vu.ValueKind == JsonValueKind.String && DateTime.TryParse(vu.GetString(), out DateTime vuv) ? vuv : null;
+        entity.ApprovalStatus = r.TryGetProperty("ApprovalStatus", out var ap) ? ap.GetString() ?? "Approved" : entity.ApprovalStatus;
+        entity.IsActive = !r.TryGetProperty("IsActive", out var ia) || ia.GetBoolean();
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
+    }
+
+    private async Task<SyncApplyResult> TryApplyDiscountEventAsync(SyncEventItemDto ev, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(ev.PayloadJson);
+        var r = doc.RootElement;
+        var entity = await _db.DiscountPromotions.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.SyncId == ev.EntitySyncId, ct);
+        if (entity is null)
+        {
+            entity = new DiscountPromotion { SyncId = ev.EntitySyncId };
+            _db.DiscountPromotions.Add(entity);
+        }
+        entity.PromoCode = r.TryGetProperty("PromoCode", out var pc) ? pc.GetString() ?? ("PROMO-" + Random.Shared.Next(1000, 9999)) : entity.PromoCode;
+        entity.Name = r.TryGetProperty("Name", out var nm) ? nm.GetString() ?? "Promotion" : entity.Name;
+        entity.DiscountType = r.TryGetProperty("DiscountType", out var dt) ? dt.GetString() ?? "Percentage" : entity.DiscountType;
+        entity.DiscountValue = r.TryGetProperty("DiscountValue", out var dv) && dv.TryGetDecimal(out decimal dvv) ? dvv : entity.DiscountValue;
+        entity.MinimumSpend = r.TryGetProperty("MinimumSpend", out var ms) && ms.TryGetDecimal(out decimal msv) ? msv : null;
+        entity.EligibilityCriteria = r.TryGetProperty("EligibilityCriteria", out var ec) ? ec.GetString() ?? "All Customers" : entity.EligibilityCriteria;
+        entity.ValidFrom = r.TryGetProperty("ValidFrom", out var vf) && vf.TryGetDateTime(out DateTime vfv) ? vfv : DateTime.UtcNow.Date;
+        entity.ValidUntil = r.TryGetProperty("ValidUntil", out var vu) && vu.ValueKind == JsonValueKind.String && DateTime.TryParse(vu.GetString(), out DateTime vuv) ? vuv : null;
+        entity.ApprovalStatus = r.TryGetProperty("ApprovalStatus", out var ap) ? ap.GetString() ?? "Approved" : entity.ApprovalStatus;
+        entity.IsActive = !r.TryGetProperty("IsActive", out var ia) || ia.GetBoolean();
+        entity.IsDeleted = r.TryGetProperty("IsDeleted", out var id) && id.GetBoolean();
+        entity.LastSyncedAt = DateTime.UtcNow;
+        entity.UpdatedBy = _tenantContext.UserId;
+        return SyncApplyResult.Applied;
     }
 }

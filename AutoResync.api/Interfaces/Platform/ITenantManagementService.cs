@@ -18,6 +18,9 @@ public interface ITenantManagementService
     Task<OwnerAccountInfoDto> GetOwnerAccountAsync(int tenantId, CancellationToken cancellationToken = default);
     Task<OwnerAccountInfoDto> RecoverOwnerAccountAsync(int tenantId, RecoverOwnerAccountRequestDto request, int? actorUserId, CancellationToken cancellationToken = default);
     Task<TenantMigrationExecutionResponseDto> ApplyMigrationsAsync(int tenantId, int? actorUserId, CancellationToken cancellationToken = default);
+    Task<TenantCloudDatabaseConfigDto> GetCloudDatabaseConfigAsync(
+        int tenantId,
+        CancellationToken cancellationToken = default);
     Task<TenantMigrationExecutionResponseDto> ConfigureCloudDatabaseAsync(
         int tenantId,
         ConfigureTenantCloudDatabaseRequestDto request,

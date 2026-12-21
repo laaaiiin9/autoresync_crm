@@ -186,6 +186,18 @@ public sealed class ConfigureTenantCloudDatabaseRequestDto
     public string DatabaseName { get; set; } = string.Empty;
 }
 
+public sealed class TenantCloudDatabaseConfigDto
+{
+    public int TenantId { get; set; }
+    public bool IsConfigured { get; set; }
+    public string DatabaseName { get; set; } = string.Empty;
+    public string ServerHost { get; set; } = string.Empty;
+    public string ConnectionString { get; set; } = string.Empty;
+    public bool IsProvisioned { get; set; }
+    public string? CurrentSchemaVersion { get; set; }
+    public DateTime? ProvisionedAt { get; set; }
+}
+
 public sealed class InstallationDto
 {
     public int Id { get; set; }

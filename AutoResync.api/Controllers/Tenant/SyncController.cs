@@ -8,6 +8,7 @@ namespace AutoResync.api.Controllers.Tenant;
 [ApiController]
 [Authorize]
 [Route("api/sync")]
+[Route("api/synchronization")]
 public sealed class SyncController : ControllerBase
 {
     private readonly ISyncService _syncService;

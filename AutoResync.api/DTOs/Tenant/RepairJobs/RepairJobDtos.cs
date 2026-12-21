@@ -26,6 +26,18 @@ public sealed class RepairJobDto
     public DateTime? CompletedAt { get; set; }
     public bool IsDeleted { get; set; }
     public DateTime CreatedAt { get; set; }
+    public List<RepairJobServiceItemDto> Services { get; set; } = new();
+}
+
+public sealed class RepairJobServiceItemDto
+{
+    public int Id { get; set; }
+    public string ServiceCategory { get; set; } = string.Empty;
+    public string ServiceName { get; set; } = string.Empty;
+    public int Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal LineTotal { get; set; }
+    public DateTime CreatedAt { get; set; }
 }
 
 public sealed class CreateRepairJobRequestDto

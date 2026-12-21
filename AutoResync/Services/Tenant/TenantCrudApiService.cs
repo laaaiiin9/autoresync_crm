@@ -3,11 +3,18 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using AutoResync.DTOs.Platform;
 using AutoResync.Services.Api;
+#if NET
+using AutoResync.Services.Local;
+using AutoResync.Services.Session;
+using AutoResync.Services.Sync;
+#endif
 
 namespace AutoResync.Services.Tenant
 {
     /// <summary>
-    /// Reusable REST client for standard tenant operational CRUD modules.
+    /// Centralized local-first CRUD service for tenant operational modules.
+    /// Reads and writes Local SQL Server (LocalDbContext + SyncOutbox) first on .NET 10,
+    /// falling back to the REST API for unsupported routes or .NET Framework 4.8.
     /// </summary>
     public sealed class TenantCrudApiService<TDto>
     {
@@ -20,13 +27,24 @@ namespace AutoResync.Services.Tenant
             _baseRoute = baseRoute.TrimEnd('/');
         }
 
-        public Task<PagedResultDto<TDto>> GetPagedAsync(
+        public async Task<PagedResultDto<TDto>> GetPagedAsync(
             int pageNumber,
             int pageSize,
             string search,
             bool includeArchived,
             Dictionary<string, string> extraParams = null)
         {
+#if NET
+            if (LocalTenantModuleService.SupportsRoute(_baseRoute))
+            {
+                PagedResultDto<TDto> local = await LocalTenantModuleService.TryGetPagedAsync<TDto>(
+                    _baseRoute, pageNumber, pageSize, search, includeArchived, extraParams);
+                if (local != null)
+                {
+                    return local;
+                }
+            }
+#endif
             var parts = new List<string>
             {
                 "pageNumber=" + pageNumber,
@@ -50,12 +68,22 @@ namespace AutoResync.Services.Tenant
                 }
             }
 
-            return _apiClient.GetJsonAsync<PagedResultDto<TDto>>(_baseRoute + "?" + string.Join("&", parts));
+            return await _apiClient.GetJsonAsync<PagedResultDto<TDto>>(_baseRoute + "?" + string.Join("&", parts));
         }
 
-        public Task<TDto> CreateAsync(object payload)
+        public async Task<TDto> CreateAsync(object payload)
         {
-            return _apiClient.PostJsonAsync<object, TDto>(_baseRoute, payload);
+#if NET
+            if (LocalTenantModuleService.SupportsRoute(_baseRoute))
+            {
+                var local = await LocalTenantModuleService.TryCreateAsync<TDto>(_baseRoute, payload);
+                if (local.Handled)
+                {
+                    return local.Result;
+                }
+            }
+#endif
+            return await _apiClient.PostJsonAsync<object, TDto>(_baseRoute, payload);
         }
 
         public Task<TDto> UpdateAsync(int id, object payload)
@@ -63,14 +91,28 @@ namespace AutoResync.Services.Tenant
             return _apiClient.PutJsonAsync<object, TDto>(_baseRoute + "/" + id, payload);
         }
 
-        public Task SoftDeleteAsync(int id)
+        public async Task SoftDeleteAsync(int id)
         {
-            return _apiClient.DeleteAsync(_baseRoute + "/" + id);
+#if NET
+            if (LocalTenantModuleService.SupportsRoute(_baseRoute)
+                && await LocalTenantModuleService.TrySoftDeleteOrRestoreAsync(_baseRoute, id, isRestore: false))
+            {
+                return;
+            }
+#endif
+            await _apiClient.DeleteAsync(_baseRoute + "/" + id);
         }
 
-        public Task RestoreAsync(int id)
+        public async Task RestoreAsync(int id)
         {
-            return _apiClient.PostEmptyAsync(_baseRoute + "/" + id + "/restore");
+#if NET
+            if (LocalTenantModuleService.SupportsRoute(_baseRoute)
+                && await LocalTenantModuleService.TrySoftDeleteOrRestoreAsync(_baseRoute, id, isRestore: true))
+            {
+                return;
+            }
+#endif
+            await _apiClient.PostEmptyAsync(_baseRoute + "/" + id + "/restore");
         }
 
         public Task PostActionAsync(string relativeSubPath, object payload = null)

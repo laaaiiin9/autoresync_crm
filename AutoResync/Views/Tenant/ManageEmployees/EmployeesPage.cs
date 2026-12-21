@@ -13,12 +13,15 @@ using AutoResync.Helpers.Dialogs;
 using AutoResync.Services.Api;
 using AutoResync.Services.Session;
 using AutoResync.Services.Tenant;
+#if NET
+using AutoResync.Services.Local;
+#endif
 
 namespace AutoResync.Views.Tenant.Employees
 {
     public partial class EmployeesPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantCrudApiService<EmployeeDto> _service;
         private readonly TenantLookupService _lookups;
@@ -153,7 +156,13 @@ namespace AutoResync.Views.Tenant.Employees
         private async void btnSearch_Click(object sender, EventArgs e) { _currentPage = 1; await RefreshDataAsync(); }
         private async void txtSearch_KeyDown(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _currentPage = 1; await RefreshDataAsync(); } }
         private async void Filter_SelectedIndexChanged(object sender, EventArgs e) { if (LicenseManager.UsageMode == LicenseUsageMode.Designtime || DesignMode || _service == null) return; _currentPage = 1; await RefreshDataAsync(); }
-        private async void btnRefresh_Click(object sender, EventArgs e) { await RefreshDataAsync(); }
+        private async void btnRefresh_Click(object sender, EventArgs e)
+        {
+#if NET
+            await LocalDatabaseBootstrapper.SyncEmployeesAsync(_apiClient);
+#endif
+            await RefreshDataAsync();
+        }
         private async void btnPrev_Click(object sender, EventArgs e) { if (_currentPage > 1) { _currentPage--; await RefreshDataAsync(); } }
         private async void btnNext_Click(object sender, EventArgs e) { if (_currentPage < _totalPages) { _currentPage++; await RefreshDataAsync(); } }
         private void dgvEmployees_SelectionChanged(object sender, EventArgs e) { UpdateActionButtons(); }
@@ -185,8 +194,7 @@ namespace AutoResync.Views.Tenant.Employees
                 new ModalFieldSpec { Key = "Email", Label = "Email Address", Required = true },
                 new ModalFieldSpec { Key = "ContactNumber", Label = "Contact Number", Required = true, IsPhone = true },
                 new ModalFieldSpec { Key = "RoleName", Label = "Role", Options = roleOptions },
-                new ModalFieldSpec { Key = "CreateUserAccount", Label = "Create Login Account (Unified Login)", IsCheckBox = true, InitialChecked = true },
-                new ModalFieldSpec { Key = "InitialPassword", Label = "Initial Password (min 8 chars if creating login)", IsPassword = true }
+                new ModalFieldSpec { Key = "InitialPassword", Label = "Initial Password (min 8 chars)", Required = true, IsPassword = true }
             });
 
             int defaultBranchId = UserSession.AuthorizedBranchIds != null && UserSession.AuthorizedBranchIds.Count > 0
@@ -201,12 +209,15 @@ namespace AutoResync.Views.Tenant.Employees
                 {
                     BranchId = branchId, EmployeeCode = "", FirstName = v["FirstName"], LastName = v["LastName"],
                     Email = v["Email"], ContactNumber = v["ContactNumber"], Position = role, Specialization = (string)null,
-                    CreateUserAccount = v["CreateUserAccount"] == "true", RoleName = role, InitialPassword = v["InitialPassword"]
+                    CreateUserAccount = true, RoleName = role, InitialPassword = v["InitialPassword"]
                 });
-            }, 520, 560))
+            }, 520, 520))
             {
                 if (modal.ShowDialog(FindForm()) == DialogResult.OK)
                 {
+#if NET
+                    await LocalDatabaseBootstrapper.SyncEmployeesAsync(_apiClient);
+#endif
                     _notify?.Invoke("Employee created successfully.", ToastLevel.Success);
                     _currentPage = 1;
                     await RefreshDataAsync();
@@ -244,6 +255,9 @@ namespace AutoResync.Views.Tenant.Employees
             {
                 if (modal.ShowDialog(FindForm()) == DialogResult.OK)
                 {
+#if NET
+                    await LocalDatabaseBootstrapper.SyncEmployeesAsync(_apiClient);
+#endif
                     _notify?.Invoke("Employee updated successfully.", ToastLevel.Success);
                     await RefreshDataAsync();
                 }
@@ -258,7 +272,15 @@ namespace AutoResync.Views.Tenant.Employees
             {
                 if (confirm.ShowDialog(FindForm()) != DialogResult.OK) return;
             }
-            try { await _service.SoftDeleteAsync(item.Id); _notify?.Invoke("Employee archived.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+                await _service.SoftDeleteAsync(item.Id);
+#if NET
+                await LocalDatabaseBootstrapper.SyncEmployeesAsync(_apiClient);
+#endif
+                _notify?.Invoke("Employee archived.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
 
@@ -266,7 +288,15 @@ namespace AutoResync.Views.Tenant.Employees
         {
             EmployeeDto item = SelectedItem;
             if (item == null) return;
-            try { await _service.RestoreAsync(item.Id); _notify?.Invoke("Employee restored.", ToastLevel.Success); await RefreshDataAsync(); }
+            try
+            {
+                await _service.RestoreAsync(item.Id);
+#if NET
+                await LocalDatabaseBootstrapper.SyncEmployeesAsync(_apiClient);
+#endif
+                _notify?.Invoke("Employee restored.", ToastLevel.Success);
+                await RefreshDataAsync();
+            }
             catch (Exception ex) { _notify?.Invoke(ex.Message, ToastLevel.Error); }
         }
 

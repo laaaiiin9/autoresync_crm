@@ -34,7 +34,7 @@ namespace AutoResync.Views.Platform.AuditLogs
         private void ConfigureGridColumns()
         {
             dgvItems.Columns.Clear();
-            dgvItems.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Timestamp (UTC)", DataPropertyName = "OccurredAt", FillWeight = 115 });
+            dgvItems.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Created Date", DataPropertyName = "OccurredAt", FillWeight = 115 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Actor", DataPropertyName = "ActorEmail", FillWeight = 130 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Action", DataPropertyName = "Action", FillWeight = 120 });
             dgvItems.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Entity", DataPropertyName = "EntityName", FillWeight = 85 });
@@ -76,7 +76,7 @@ namespace AutoResync.Views.Platform.AuditLogs
         {
             if (e.Value is DateTime dt)
             {
-                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToString("MMMM dd, yyyy");
+                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt");
                 e.FormattingApplied = true;
             }
         }

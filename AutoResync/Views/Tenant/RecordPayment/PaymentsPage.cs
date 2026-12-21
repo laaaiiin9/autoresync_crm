@@ -21,7 +21,7 @@ namespace AutoResync.Views.Tenant.Payments
 {
     public partial class PaymentsPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
         private readonly ApiClient _apiClient;
         private readonly TenantCrudApiService<PaymentDto> _service;
         private readonly TenantLookupService _lookups;

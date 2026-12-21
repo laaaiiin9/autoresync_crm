@@ -36,6 +36,11 @@ public sealed class RepairJobsController : ControllerBase
     public async Task<ActionResult<RepairJobDto>> Update(int id, [FromBody] UpdateRepairJobRequestDto request, CancellationToken ct)
         => Ok(await _service.UpdateAsync(id, request, ct));
 
+    [HttpGet("{id:int}/services")]
+    [HasPermission(Permissions.RepairJobsView)]
+    public async Task<ActionResult<IReadOnlyList<RepairJobServiceItemDto>>> GetServices(int id, CancellationToken ct)
+        => Ok(await _service.GetServicesAsync(id, ct));
+
     [HttpPost("{id:int}/services")]
     [HasPermission(Permissions.RepairJobsUpdate)]
     public async Task<ActionResult<RepairJobDto>> AddService(int id, [FromBody] AddRepairServiceRequestDto request, CancellationToken ct)

@@ -11,6 +11,7 @@ public interface IRepairJobService
     Task<RepairJobDto> CreateAsync(CreateRepairJobRequestDto request, CancellationToken ct = default);
     Task<RepairJobDto> UpdateAsync(int id, UpdateRepairJobRequestDto request, CancellationToken ct = default);
     Task<RepairJobDto> AddServiceAsync(int id, AddRepairServiceRequestDto request, CancellationToken ct = default);
+    Task<IReadOnlyList<RepairJobServiceItemDto>> GetServicesAsync(int repairJobId, CancellationToken ct = default);
     Task<RepairJobDto> UpdateStatusAsync(int id, UpdateRepairStatusRequestDto request, CancellationToken ct = default);
     Task<RepairJobDto> AssignMechanicAsync(int id, AssignMechanicRequestDto request, CancellationToken ct = default);
     Task SoftDeleteAsync(int id, CancellationToken ct = default);

@@ -203,25 +203,33 @@ namespace AutoResync.Services.Local
                         continue;
                     }
 
+                    var localCustomer = change.CustomerSyncId != Guid.Empty
+                        ? await db.Customers.IgnoreQueryFilters().FirstOrDefaultAsync(
+                            x => x.SyncId == change.CustomerSyncId,
+                            cancellationToken)
+                        : await db.Customers.IgnoreQueryFilters().FirstOrDefaultAsync(
+                            x => x.Id == change.CustomerId,
+                            cancellationToken);
+                    if (localCustomer == null) continue;
+
+                    string plate = change.PlateNumber ?? string.Empty;
                     var entity = await db.Vehicles.IgnoreQueryFilters()
                         .FirstOrDefaultAsync(x => x.SyncId == change.SyncId, cancellationToken);
+                    if (entity == null && !string.IsNullOrWhiteSpace(plate))
+                    {
+                        entity = await db.Vehicles.IgnoreQueryFilters()
+                            .FirstOrDefaultAsync(x => x.PlateNumber == plate, cancellationToken);
+                        if (entity != null && change.SyncId != Guid.Empty)
+                            entity.SyncId = change.SyncId;
+                    }
                     if (entity == null)
                     {
                         entity = new Vehicle { SyncId = change.SyncId };
                         db.Vehicles.Add(entity);
                     }
 
-                    var localCustomer = change.CustomerSyncId != Guid.Empty
-                        ? await db.Customers.FirstOrDefaultAsync(
-                            x => x.SyncId == change.CustomerSyncId,
-                            cancellationToken)
-                        : await db.Customers.FirstOrDefaultAsync(
-                            x => x.Id == change.CustomerId,
-                            cancellationToken);
-                    if (localCustomer == null) return false;
-
                     entity.CustomerId = localCustomer.Id;
-                    entity.PlateNumber = change.PlateNumber ?? string.Empty;
+                    entity.PlateNumber = plate;
                     entity.Make = change.Make ?? string.Empty;
                     entity.Model = change.Model ?? string.Empty;
                     entity.Year = change.Year;

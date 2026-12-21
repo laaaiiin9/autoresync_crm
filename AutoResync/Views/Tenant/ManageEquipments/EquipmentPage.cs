@@ -19,7 +19,7 @@ namespace AutoResync.Views.Tenant.Equipment
 {
     public partial class EquipmentPage : UserControl, IModuleView
     {
-        private const int PageSize = 10;
+        private const int PageSize = 15;
 
         private static readonly string[] EquipmentCategories =
         {

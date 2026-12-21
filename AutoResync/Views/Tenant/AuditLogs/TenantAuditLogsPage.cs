@@ -23,6 +23,7 @@ namespace AutoResync.Views.Tenant.AuditLogs
         public TenantAuditLogsPage()
         {
             InitializeComponent();
+            colDate.HeaderText = "Created Date";
         }
 
         public TenantAuditLogsPage(ApiClient apiClient, Action<string, ToastLevel> notify) : this()
@@ -76,7 +77,7 @@ namespace AutoResync.Views.Tenant.AuditLogs
         {
             if (e.Value is DateTime dt)
             {
-                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToLocalTime().ToString("MMMM dd, yyyy");
+                e.Value = dt == DateTime.MinValue ? string.Empty : dt.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt");
                 e.FormattingApplied = true;
             }
         }
